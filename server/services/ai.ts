@@ -1,6 +1,12 @@
 import type OpenAI from 'openai';
 import { prisma } from '../db.js';
 import { getOpenAIClient, buildSystemPrompt, OPENAI_MODEL } from './openai.js';
+import {
+  DEFAULT_HISTORY_TOKEN_BUDGET,
+  buildMemoryBlock,
+  refreshLeadMemoryIfDue,
+  trimHistoryByBudget,
+} from './leadMemory.js';
 
 export interface ChatHistoryEntry {
   role: 'user' | 'assistant';
@@ -13,6 +19,10 @@ export interface GenerateReplyInput {
   history?: ChatHistoryEntry[];
   /** Origem da chamada, usada só no log técnico (ex.: "Chat do lead", "Playground IA"). */
   source?: string;
+  /** Quando informado, ativa a memória do lead (resumo rolante + fatos) para esta geração. */
+  leadId?: string;
+  /** Conversa do lead; necessária junto com `leadId` para atualizar a memória. */
+  conversationId?: string;
 }
 
 export interface GenerateReplyResult {
@@ -32,16 +42,22 @@ export class MissingApiKeyError extends Error {
   }
 }
 
-function normalizeHistory(history: ChatHistoryEntry[] = []): ChatHistoryEntry[] {
-  const valid = history.filter(
-    (entry) =>
-      entry &&
-      (entry.role === 'user' || entry.role === 'assistant') &&
-      typeof entry.content === 'string' &&
-      entry.content.trim() !== '',
-  );
-  // Últimas 10 mensagens: mantém o contexto sem estourar a janela de tokens.
-  return valid.slice(-10);
+/**
+ * Memória do lead: atualiza o resumo rolante quando houver mensagens antigas suficientes
+ * e devolve o bloco para o prompt. Falhas nunca derrubam a geração (o serviço é fail-open).
+ */
+async function loadMemoryBlock(input: GenerateReplyInput): Promise<string | null> {
+  if (!input.leadId || !input.conversationId) return null;
+  try {
+    const snapshot = await refreshLeadMemoryIfDue({
+      storeId: input.storeId,
+      leadId: input.leadId,
+      conversationId: input.conversationId,
+    });
+    return buildMemoryBlock(snapshot);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -54,6 +70,8 @@ export async function generateAIReply({
   userMessage,
   history = [],
   source = 'Chat',
+  leadId,
+  conversationId,
 }: GenerateReplyInput): Promise<GenerateReplyResult> {
   const openai: OpenAI = getOpenAIClient();
 
@@ -113,9 +131,16 @@ export async function generateAIReply({
     knowledgeItems.map((k) => `P: ${k.question} | R: ${k.answer}`),
   );
 
+  const memoryEnabled = aiConfig?.memoryEnabled !== false;
+  const historyBudget = aiConfig?.historyTokenBudget ?? DEFAULT_HISTORY_TOKEN_BUDGET;
+  const memoryBlock = memoryEnabled ? await loadMemoryBlock({ storeId, userMessage, history, source, leadId, conversationId }) : null;
+
+  const trimmedHistory = trimHistoryByBudget(history, historyBudget);
+
   const messages: OpenAI.ChatCompletionMessageParam[] = [
     { role: 'system', content: systemPrompt },
-    ...normalizeHistory(history),
+    ...(memoryBlock ? [{ role: 'system' as const, content: memoryBlock }] : []),
+    ...trimmedHistory.entries,
     { role: 'user', content: userMessage.trim() },
   ];
 
@@ -151,6 +176,10 @@ export async function generateAIReply({
             tone: configContext.tone,
             emojiIntensity: configContext.emojiIntensity,
             finishReason: completion.choices[0]?.finish_reason,
+            historyEntries: trimmedHistory.entries.length,
+            historyTokensEstimate: trimmedHistory.tokens,
+            historyTokenBudget: historyBudget,
+            memoryUsed: Boolean(memoryBlock),
           },
         },
       })

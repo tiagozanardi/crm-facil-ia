@@ -444,6 +444,8 @@ export async function maybeAutoReplyToTestNumber(
       userMessage: input.userMessage,
       history,
       source: 'WhatsApp (modo teste)',
+      leadId: input.leadId,
+      conversationId: input.conversationId,
     });
   } catch (error) {
     return finish(

@@ -45,6 +45,9 @@ function formatAIConfig(config: PrismaAIConfig) {
     slangType: config.slangType.toLowerCase(),
     ctaStrategy: config.ctaStrategy.toLowerCase(),
     maxWordsPerReply: config.maxWordsPerReply,
+    // Memória do lead: orçamento de tokens do histórico e liga/desliga do resumo rolante.
+    memoryEnabled: config.memoryEnabled,
+    historyTokenBudget: config.historyTokenBudget,
     activeHours: {
       start: config.activeHoursStart,
       end: config.activeHoursEnd,
@@ -78,8 +81,16 @@ aiConfigRouter.put('/', async (req, res) => {
     const store = await getDefaultStore();
     await ensureAIConfig(store.id);
 
-    const { tone, emojiIntensity, slangType, ctaStrategy, maxWordsPerReply, activeHours } =
-      req.body ?? {};
+    const {
+      tone,
+      emojiIntensity,
+      slangType,
+      ctaStrategy,
+      maxWordsPerReply,
+      activeHours,
+      memoryEnabled,
+      historyTokenBudget,
+    } = req.body ?? {};
 
     const data: Record<string, unknown> = {};
 
@@ -117,6 +128,19 @@ aiConfigRouter.put('/', async (req, res) => {
       if (typeof start === 'string' && /^\d{2}:\d{2}$/.test(start)) data.activeHoursStart = start;
       if (typeof end === 'string' && /^\d{2}:\d{2}$/.test(end)) data.activeHoursEnd = end;
       if (typeof respondOffHours === 'boolean') data.respondOffHours = respondOffHours;
+    }
+    if (memoryEnabled !== undefined) {
+      if (typeof memoryEnabled !== 'boolean') {
+        return res.status(400).json({ error: 'memoryEnabled deve ser booleano.' });
+      }
+      data.memoryEnabled = memoryEnabled;
+    }
+    if (historyTokenBudget !== undefined) {
+      const budget = Number(historyTokenBudget);
+      if (!Number.isFinite(budget) || budget < 400 || budget > 8000) {
+        return res.status(400).json({ error: 'historyTokenBudget deve estar entre 400 e 8000.' });
+      }
+      data.historyTokenBudget = Math.round(budget);
     }
 
     if (Object.keys(data).length === 0) {

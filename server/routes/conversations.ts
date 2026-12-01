@@ -274,6 +274,8 @@ conversationsRouter.post('/:leadId/ai-reply', async (req, res) => {
       userMessage,
       history,
       source: 'Chat do lead',
+      leadId,
+      conversationId: conversation.id,
     });
 
     if (!result.response) {

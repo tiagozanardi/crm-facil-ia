@@ -2,9 +2,10 @@
 
 > **Público-alvo:** desenvolvedor(a) júnior que acabou de receber acesso ao banco e nunca viu este projeto.
 > **Objetivo:** explicar, tabela por tabela, *o que é*, *para que serve*, *quem escreve/lê* e *as pegadinhas* de cada campo.
-> **Fonte da verdade:** `prisma/schema.prisma` (este documento foi conferido contra o banco real — 11 tabelas, 12 enums, 12 chaves estrangeiras e 26 índices).
-> **Última atualização:** 2026-11-23 · **Banco:** PostgreSQL no Supabase · **ORM:** Prisma 6
+> **Fonte da verdade:** `prisma/schema.prisma` (este documento foi conferido contra o banco real — **13 tabelas, 14 enums, 15 chaves estrangeiras, 153 colunas e 34 índices** gerenciados pelo Prisma; `_prisma_migrations` fica de fora dessas contagens).
+> **Última atualização:** 2026-12-01 · **Banco:** PostgreSQL no Supabase · **ORM:** Prisma 6
 > **Onda 1 / Modo Teste:** `stores.testModeEnabled` e `stores.testModeNumbers` (migration `20261123120000_modo_teste_allowlist`) e as colunas de envio da Evolution em `messages`/`ai_configs` (migration `20261118153000_whatsapp_onda1`).
+> **Memória do lead (2026-12-01):** `lead_memories` + `ai_configs.memoryEnabled`/`historyTokenBudget` (migration `20261201190000_memoria_do_lead`).
 
 ---
 
@@ -21,14 +22,14 @@
 
 O CRM é **multi-tenant desde o nascimento**: existe uma loja (`stores`) e **todo dado de negócio aponta para ela** com a coluna `storeId`. Não existe tabela global de dados de cliente: se você esquecer o filtro `storeId`, vai misturar lojas. Hoje o projeto roda com uma loja piloto (`Malas SLZ`), mas o modelo já suporta N lojas.
 
-São **11 tabelas** agrupadas em 5 domínios:
+São **13 tabelas** agrupadas em 5 domínios:
 
 | Domínio | Tabelas | Para que serve |
 |---|---|---|
 | **Tenant & pessoas** | `stores`, `users` | Identidade da loja (cores, logo, WhatsApp) e atendentes |
 | **Catálogo** | `products` | Malas, mochilas e acessórios com preço, Pix, estoque e medidas ANAC |
-| **Atendimento** | `leads`, `conversations`, `messages` | Funil de vendas, inbox do WhatsApp e histórico de mensagens |
-| **Inteligência** | `ai_configs`, `ai_knowledge`, `quick_replies` | Como a IA fala, o que ela aprendeu e os atalhos do atendente |
+| **Atendimento** | `leads`, `conversations`, `messages`, `whatsapp_instances` | Funil de vendas, inbox do WhatsApp, histórico de mensagens e a instância conectada |
+| **Inteligência** | `ai_configs`, `ai_knowledge`, `lead_memories`, `quick_replies` | Como a IA fala, o que ela aprendeu, a memória de cada lead e os atalhos do atendente |
 | **Operação** | `follow_up_campaigns`, `dev_logs` | Campanhas de follow-up e trilha técnica (tokens, erros, diagnóstico) |
 
 **Como o código acessa:** o backend Express (`server/`) usa o Prisma Client (`server/db.ts`, singleton). O frontend **nunca** fala com o banco direto — sempre pela API `/api/*`.
@@ -307,7 +308,7 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 
 **Para que serve:** traduz as escolhas visuais do lojista (tom, emojis, gírias, CTA, limite de palavras, horário) em dados que o prompt usa. O lojista **nunca digita prompt**.
 **Quem escreve:** `GET/PUT /api/ai-config` (a tela "Linguagem da IA" salva a cada clique).
-**Quem lê:** `generateAIReply` em toda geração de resposta.
+**Quem lê:** `generateAIReply` em toda geração de resposta (incluindo o orçamento de histórico e o liga/desliga da memória).
 
 | Coluna | Tipo | Nulo? | Padrão | Descrição |
 |---|---|:--:|---|---|
@@ -321,6 +322,8 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 | `activeHoursStart` | text | — | `08:00` | Início do horário de atendimento (`HH:MM`). **Ainda não é aplicado** no envio automático. |
 | `activeHoursEnd` | text | — | `22:00` | Fim do horário de atendimento. |
 | `respondOffHours` | boolean | — | `true` | Se deve responder fora do horário. **Ainda não aplicado.** |
+| `historyTokenBudget` | integer | — | `1800` | **Memória (fatia 1):** orçamento de tokens do histórico literal enviado ao modelo (~4 caracteres por token). A API valida 400–8000; substitui o antigo corte fixo de 10 mensagens. |
+| `memoryEnabled` | boolean | — | `true` | **Memória (fatia 2):** liga o resumo rolante + fatos do lead no prompt. Desligar aqui faz a IA voltar ao comportamento antigo sem deploy. |
 | `autoReplyEnabled` | boolean | — | `false` | Liga a resposta automática no WhatsApp em produção. **A Onda 2/S6 ainda não implementou a automação geral**; no Modo Teste a IA responde mesmo com esta flag `false` (a lista de números é a trava). |
 | `replyDelaySeconds` | integer | — | `8` | Debounce entre a mensagem do cliente e a resposta automática. No webhook do Modo Teste o atraso é **capado em 2 s** (limite da Vercel); a Onda 2 deve mover a automação para uma fila. |
 | `dailyReplyLimit` | integer | — | `200` | Proteção de custo/loop por loja. **Ainda não aplicado** (a Onda 2/S6 aplica). |
@@ -430,9 +433,58 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 
 ---
 
+### 5.11.1 `whatsapp_instances` — conexão do WhatsApp (Evolution API)
+
+**Para que serve:** uma linha por loja com o espelho da instância na Evolution: status da conexão, número conectado, cache do QR Code e último evento recebido. É o que alimenta o card "Conexão WhatsApp" e o badge do Header.
+**Quem escreve:** `POST /api/whatsapp/instance` e `/connect|logout|restart`, o webhook (`CONNECTION_UPDATE`, `QRCODE_UPDATED`) e o `GET /api/whatsapp/instance?refresh=1` (consulta ao vivo).
+**Quem lê:** card e badge de conexão, `deliverOutboundMessage` (checa `status === CONNECTED`) e a Área Dev.
+
+| Coluna | Tipo | Nulo? | Padrão | Descrição |
+|---|---|:--:|---|---|
+| `id` | text | — | cuid | PK |
+| `storeId` | text | — | — | FK → `stores.id` (CASCADE) e **unique** → 1 instância por loja nesta fase. |
+| `instanceName` | text | — | — | Nome único na Evolution (ex.: `crm-malas-slz`). |
+| `instanceToken` | text | sim | — | Token específico da instância (não é exposto ao frontend). |
+| `phoneNumber` | text | sim | — | Número conectado em E.164 (ex.: `554898205773`). |
+| `status` | enum `WhatsAppStatus` | — | `DISCONNECTED` | `DISCONNECTED`, `CONNECTING`, `CONNECTED`, `ERROR`. |
+| `qrCodeBase64` | text | sim | — | Cache do último QR recebido (some quando conecta). |
+| `qrUpdatedAt` | timestamp | sim | — | Quando o QR foi gerado (o QR vence em ~30 s; o frontend renova). |
+| `lastSeenAt` | timestamp | sim | — | Último evento/consulta bem-sucedida da Evolution — indica instância viva. |
+| `createdAt` / `updatedAt` | timestamp | — | `now()` / Prisma | Auditoria. |
+
+**Pegadinha:** o `status` é um **espelho** do que a Evolution reportou; se o webhook falhar, ele fica defasado (a tela mostra `webhookWarning`). O `GET ?refresh=1` consulta a Evolution de verdade e atualiza o cache.
+**Índices:** PK `id`; **unique** em `storeId`; **unique** em `instanceName`.
+
+---
+
+### 5.11.2 `lead_memories` — memória do lead (resumo rolante + fatos)
+
+**Para que serve:** guardar o que a IA precisa lembrar de um lead **fora da janela recente**. Complementa `messages`: enquanto o histórico literal cobre as últimas mensagens, esta tabela carrega o resumo do que já passou e os fatos estruturados (nome, destino, orçamento, cor, pagamento...). Sem ela, a IA "esquece" o começo da conversa.
+**Quem escreve:** `refreshLeadMemoryIfDue` (`server/services/leadMemory.ts`), chamado por `generateAIReply` quando há **≥10 mensagens antigas não resumidas**; `DELETE /api/leads/:id/memory`.
+**Quem lê:** `generateAIReply` (bloco `## MEMÓRIA DESTE CLIENTE` no prompt) e `GET /api/leads/:id/memory` (diagnóstico).
+
+| Coluna | Tipo | Nulo? | Padrão | Descrição |
+|---|---|:--:|---|---|
+| `id` | text | — | cuid | PK |
+| `storeId` | text | — | — | FK → `stores.id` (CASCADE) — mantém o isolamento multi-tenant. |
+| `leadId` | text | — | — | FK → `leads.id` (CASCADE) e **unique** → 1 memória por lead. |
+| `summary` | text | sim | — | Parágrafo rolante em pt-BR (~900 caracteres gerados; o serviço corta em 1600). |
+| `facts` | jsonb | — | `{}` | Slots `chave: valor` (máx. 12 chaves, valores ≤120 chars). Ex.: `{"nome":"Camila","destino":"Portugal","cor_preferida":"preta","orcamento":"450"}`. |
+| `lastSummarizedMessageId` | text | sim | — | `messages.id` da última mensagem já resumida (idempotência). **Não é FK de propósito:** mensagens antigas podem ser expurgadas sem quebrar a memória. |
+| `lastSummarizedAt` | timestamp | sim | — | `createdAt` dessa última mensagem resumida. |
+| `createdAt` / `updatedAt` | timestamp | — | `now()` / Prisma | Auditoria. |
+
+**Como entra no prompt:** `system prompt` + bloco de memória + histórico recente literal (limitado por `ai_configs.historyTokenBudget`) + mensagem atual. Se a conversa recente contradisser a memória, **a conversa recente prevalece** (instrução explícita no bloco).
+**Quando atualiza:** só quando ≥10 mensagens saíram da janela de 8 mensagens recentes (que ficam sempre literais). A chamada ao `gpt-4o-mini` gera `{ summary, facts }` em JSON e grava um `DevLog` `AI_CALL` com `metadata.kind = "lead-memory"`.
+**Custo/latência:** 1 chamada extra a cada ~10 mensagens, feita **antes** da geração quando vencida (o resumo novo já vale para a resposta atual). Falha da OpenAI/banco não derruba a resposta (fail-open, com `DevLog` `WARN`).
+**LGPD:** apagar o lead apaga a memória em cascata; `DELETE /api/leads/:id/memory` zera o resumo/fatos sem apagar o lead nem as mensagens.
+**Índices:** PK `id`; **unique** em `leadId` (1 por lead, e a busca do prompt é por ele); `storeId` para limpeza/relatórios por loja.
+
+---
+
 ### 5.12 Visão consolidada dos índices
 
-O banco tem **26 índices**: 11 chaves primárias + **15 índices de busca/unicidade** (os novos foram criados na Fase 10). Ordem das colunas importa: um índice `(a, b)` atende consultas por `a` ou por `a + b`, mas **não** só por `b`.
+O banco tem **34 índices gerenciados pelo Prisma**: **13 chaves primárias** + **21 índices de busca/unicidade** (Fase 10, mais os da Onda 1 e da memória do lead). Ordem das colunas importa: um índice `(a, b)` atende consultas por `a` ou por `a + b`, mas **não** só por `b`.
 
 | Índice | Tabela | Colunas | Por que existe |
 |---|---|---|---|
@@ -443,9 +495,15 @@ O banco tem **26 índices**: 11 chaves primárias + **15 índices de busca/unici
 | `leads_storeId_stage_idx` | `leads` | `storeId, stage` | Funil/Kanban por estágio |
 | `leads_storeId_lastInteraction_idx` | `leads` | `storeId, lastInteraction` | Ordenação do pipeline |
 | `leads_storeId_aiStatus_pausedUntil_idx` | `leads` | `storeId, aiStatus, pausedUntil` | Leads pausados e expiração da pausa |
+| `leads_storeId_phoneE164_key` | `leads` | `storeId, phoneE164` (unique) | Dedupe do contato do WhatsApp (1 lead por telefone/loja) |
 | `conversations_leadId_key` | `conversations` | `leadId` (unique) | Garante 1 conversa por lead |
 | `conversations_storeId_lastMessageAt_idx` | `conversations` | `storeId, lastMessageAt` | Inbox ordenado |
 | `messages_conversationId_createdAt_idx` | `messages` | `conversationId, createdAt` | Histórico do chat em ordem |
+| `messages_externalId_key` | `messages` | `externalId` (unique) | Dedupe e correlação de status da Evolution |
+| `whatsapp_instances_storeId_key` | `whatsapp_instances` | `storeId` (unique) | 1 instância por loja |
+| `whatsapp_instances_instanceName_key` | `whatsapp_instances` | `instanceName` (unique) | Nome único na Evolution |
+| `lead_memories_leadId_key` | `lead_memories` | `leadId` (unique) | 1 memória por lead (leitura do prompt) |
+| `lead_memories_storeId_idx` | `lead_memories` | `storeId` | Limpeza/relatórios por loja |
 | `ai_configs_storeId_key` | `ai_configs` | `storeId` (unique) | 1 config por loja |
 | `ai_knowledge_storeId_createdAt_idx` | `ai_knowledge` | `storeId, createdAt` | 20 ensinamentos mais recentes |
 | `quick_replies_storeId_shortcut_key` | `quick_replies` | `storeId, shortcut` (unique) | Atalho único por loja |
@@ -611,8 +669,8 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 5. **Estágio e IA duplicados.** `leads` e `conversations` guardam `stage`/`aiStatus`/`pausedUntil`. Sempre atualize os dois (use `server/services/leadState.ts`).
 6. **`leads.unreadCount` só cresce.** O incremento acontece ao receber mensagem de cliente, mas nada decrementa. O badge da sidebar usa `messages.read`, não este campo. Se for implementar "marcar como lido", faça os dois.
 7. **`phone` é texto livre.** Existem `(98) 99123-4455`, `+55 98 ...` etc. Qualquer busca por telefone precisa normalizar (só dígitos).
-8. **Índices só funcionam se a consulta casar com o prefixo.** O banco tem 26 índices (ver 5.12), mas um índice `(storeId, stage)` não ajuda uma query ordenada só por `createdAt`. Antes de otimizar, rode `EXPLAIN (ANALYZE)` e veja se aparece `Index Scan`. Em tabelas de demonstração o planejador pode preferir `Seq Scan` por causa do volume — isso não significa que o índice está errado.
-9. **RAG não é vetorial (ainda).** `ai_knowledge` entra no prompt por recência (20 últimos), não por similaridade. Ensinamentos antigos podem não ser usados.
+8. **Índices só funcionam se a consulta casar com o prefixo.** O banco tem 34 índices (ver 5.12), mas um índice `(storeId, stage)` não ajuda uma query ordenada só por `createdAt`. Antes de otimizar, rode `EXPLAIN (ANALYZE)` e veja se aparece `Index Scan`. Em tabelas de demonstração o planejador pode preferir `Seq Scan` por causa do volume — isso não significa que o índice está errado.
+9. **RAG não é vetorial (ainda).** `ai_knowledge` entra no prompt por recência (20 últimos), não por similaridade. Ensinamentos antigos podem não ser usados. A memória do lead (`lead_memories`) é diferente: resumo rolante + fatos extraídos por LLM, também sem embeddings (ver 5.11.2).
 10. **Unicidade agora é garantida pelo banco.** `quick_replies` tem `@@unique([storeId, shortcut])`; a API ainda pré-checa para devolver mensagem amigável com o dono do atalho e converte violação `P2002` em **409**. Ao criar novas constraints únicas, cheque duplicatas antes e só então rode `prisma db push --accept-data-loss`.
 11. **`dev_logs` cresce para sempre.** Não há retenção; para relatórios, filtre por período. Futuro: apagar logs com mais de 90 dias.
 12. **`follow_up_campaigns` e `users.passwordHash` são preparação.** Não há scheduler nem autenticação ainda — não presuma que existem.
@@ -638,23 +696,25 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 
 ---
 
-## 11. Snapshot do banco (2026-11-18)
+## 11. Snapshot do banco (2026-12-01)
 
 | Tabela | Registros |
 |---|---:|
 | `stores` | 1 |
 | `users` | 2 |
 | `products` | 6 |
-| `leads` | 5 |
-| `conversations` | 5 |
-| `messages` | 15 |
+| `leads` | 6 |
+| `conversations` | 6 |
+| `messages` | 31 |
+| `whatsapp_instances` | 1 |
 | `ai_configs` | 1 |
 | `ai_knowledge` | 2 |
+| `lead_memories` | 0 |
 | `quick_replies` | 5 |
 | `follow_up_campaigns` | 1 |
-| `dev_logs` | 6 |
+| `dev_logs` | ~2.100 (30 dias, domínio real da Onda 1) |
 
-> Contagens de um banco de demonstração; não são valores esperados em produção.
+> Contagens de um banco de demonstração com a conversa de teste da Onda 1; não são valores esperados em produção.
 
 ---
 

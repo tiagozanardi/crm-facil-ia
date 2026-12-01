@@ -48,6 +48,7 @@ model Store {
   conversations          Conversation[]
   aiConfig               AIConfig?
   aiKnowledge            AIKnowledge[]
+  leadMemories           LeadMemory[]
   quickReplies           QuickReply[]
   campaigns              FollowUpCampaign[]
   devLogs                DevLog[]
@@ -160,6 +161,7 @@ model Lead {
   store           Store          @relation(fields: [storeId], references: [id], onDelete: Cascade)
   assignedTo      User?          @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
   conversation    Conversation?
+  memory          LeadMemory?
 
   @@index([storeId, stage])
   @@index([storeId, lastInteraction])
@@ -300,6 +302,12 @@ model AIConfig {
   activeHoursEnd   String         @default("22:00")
   respondOffHours  Boolean        @default(true)
 
+  // Memória do lead (fatia 1): orçamento de tokens do histórico enviado ao modelo.
+  // 1800 tokens ≈ 7.200 caracteres (estimativa de 4 caracteres por token).
+  historyTokenBudget Int          @default(1800)
+  // Memória do lead (fatia 2): liga/desliga resumo rolante + fatos no prompt.
+  memoryEnabled      Boolean      @default(true)
+
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
@@ -328,6 +336,32 @@ model AIKnowledge {
 
   @@index([storeId, createdAt])
   @@map("ai_knowledge")
+}
+
+// ----------------------------------------------------
+// 7.1 MEMÓRIA DO LEAD (RESUMO ROLANTE + FATOS)
+// ----------------------------------------------------
+// Uma linha por lead. `summary` é um parágrafo curto e sempre atualizado com o
+// que ficou fora da janela recente; `facts` são slots estruturados (nome,
+// destino, orçamento, cor, pagamento...) extraídos das mesmas mensagens.
+// `lastSummarizedMessageId` garante idempotência: nunca resume o mesmo trecho
+// duas vezes. O prompt combina esta memória com as últimas mensagens literais.
+model LeadMemory {
+  id                      String    @id @default(cuid())
+  storeId                 String
+  leadId                  String    @unique
+  summary                 String?   @db.Text
+  facts                   Json      @default("{}")
+  lastSummarizedMessageId String?
+  lastSummarizedAt        DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  store                   Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  lead                    Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([storeId])
+  @@map("lead_memories")
 }
 
 // ----------------------------------------------------

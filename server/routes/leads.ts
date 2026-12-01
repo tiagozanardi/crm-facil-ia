@@ -3,6 +3,7 @@ import { prisma } from '../db.js';
 import { getDefaultStore } from '../helpers/tenant.js';
 import { formatLead, toClientStage, toPrismaStage } from '../helpers/mappers.js';
 import { pauseAIForLead, resumeAIForLead, resumeExpiredPauses } from '../services/leadState.js';
+import { clearLeadMemory, getLeadMemory } from '../services/leadMemory.js';
 
 export const leadsRouter = Router();
 
@@ -128,6 +129,52 @@ leadsRouter.patch('/:id/urgency', async (req, res) => {
     }
     console.error('Erro ao atualizar urgência do lead:', error);
     res.status(500).json({ error: error?.message || 'Falha ao atualizar urgência' });
+  }
+});
+
+// GET /api/leads/:id/memory - Memória do lead (resumo rolante + fatos estruturados)
+leadsRouter.get('/:id/memory', async (req, res) => {
+  try {
+    const store = await getDefaultStore();
+    const lead = await prisma.lead.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, storeId: true },
+    });
+    if (!lead || lead.storeId !== store.id) {
+      return res.status(404).json({ error: 'Lead não encontrado.' });
+    }
+
+    const memory = await getLeadMemory(lead.id);
+    res.json({
+      leadId: lead.id,
+      summary: memory?.summary ?? null,
+      facts: memory?.facts ?? {},
+      lastSummarizedAt: memory?.lastSummarizedAt ?? null,
+      updatedAt: memory?.updatedAt ?? null,
+    });
+  } catch (error: any) {
+    console.error('Erro ao buscar memória do lead:', error);
+    res.status(500).json({ error: error?.message || 'Falha ao buscar memória do lead' });
+  }
+});
+
+// DELETE /api/leads/:id/memory - "Esquece" o lead (reset manual / direito ao esquecimento)
+leadsRouter.delete('/:id/memory', async (req, res) => {
+  try {
+    const store = await getDefaultStore();
+    const lead = await prisma.lead.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, storeId: true },
+    });
+    if (!lead || lead.storeId !== store.id) {
+      return res.status(404).json({ error: 'Lead não encontrado.' });
+    }
+
+    const deleted = await clearLeadMemory(lead.id);
+    res.json({ success: true, leadId: lead.id, cleared: deleted > 0 });
+  } catch (error: any) {
+    console.error('Erro ao limpar memória do lead:', error);
+    res.status(500).json({ error: error?.message || 'Falha ao limpar memória do lead' });
   }
 });
 
