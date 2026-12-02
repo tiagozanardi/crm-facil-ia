@@ -4,7 +4,7 @@ import {
   generateAIReply,
   MissingApiKeyError,
 } from '../services/ai.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
 
 export const aiRouter = Router();
 
@@ -21,7 +21,7 @@ aiRouter.post('/generate', async (req, res) => {
   try {
     assertApiKeyConfigured();
 
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
 
     const result = await generateAIReply({
       storeId: store.id,

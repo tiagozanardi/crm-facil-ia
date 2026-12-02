@@ -20,9 +20,49 @@ import {
   QuickReply,
   DevLogItem,
   DevLogSummary,
+  AuthMe,
 } from '../types';
 
 const API_BASE = '/api';
+
+/** Disparado quando a API responde 401 (sessão expirada): o AuthContext volta ao login. */
+export const SESSION_EXPIRED_EVENT = 'crm:session-expired';
+/** Disparado quando a API responde 403: o CRM mostra um aviso amigável de permissão. */
+export const FORBIDDEN_EVENT = 'crm:forbidden';
+
+function emitSessionExpired(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+}
+
+function emitForbidden(message: string): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(FORBIDDEN_EVENT, { detail: { message } }));
+}
+
+/**
+ * `fetch` da API com o cookie de sessão (`credentials: 'include'`).
+ * 401 → avisa o AuthContext para voltar ao login; 403 → aviso de permissão.
+ * O `/api/auth/*` fica de fora do 401 global (o próprio login trata o erro).
+ */
+async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const res = await fetch(input, { credentials: 'include', ...init });
+  const isAuthRoute = input.includes('/auth/');
+
+  if (res.status === 401 && !isAuthRoute) {
+    emitSessionExpired();
+  }
+
+  if (res.status === 403) {
+    // Lê uma cópia para não consumir o corpo que o chamador ainda vai tratar.
+    void res
+      .clone()
+      .json()
+      .then((body) => emitForbidden(body?.error || 'Seu perfil não tem permissão para esta ação.'))
+      .catch(() => emitForbidden('Seu perfil não tem permissão para esta ação.'));
+  }
+
+  return res;
+}
 
 export interface ChatHistoryEntry {
   role: 'user' | 'assistant';
@@ -124,28 +164,75 @@ export interface ConnectWhatsAppInstanceResult extends WhatsAppInstance {
 /** Erro de API com mensagem já amigável para exibir no toast do lojista. */
 export class ApiRequestError extends Error {
   status: number;
+  /** Código estável do backend (ex.: `NOT_INVITED`, `FORBIDDEN_ROLE`). */
+  code?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = 'ApiRequestError';
     this.status = status;
+    this.code = code;
+  }
+}
+
+async function parseErrorBody(res: Response): Promise<{ message: string; code?: string }> {
+  try {
+    const body = await res.json();
+    return {
+      message: body?.error || `Falha na requisição (HTTP ${res.status}).`,
+      code: typeof body?.code === 'string' ? body.code : undefined,
+    };
+  } catch {
+    return { message: `Falha na requisição (HTTP ${res.status}).` };
   }
 }
 
 async function parseError(res: Response): Promise<string> {
-  try {
-    const body = await res.json();
-    return body?.error || `Falha na requisição (HTTP ${res.status}).`;
-  } catch {
-    return `Falha na requisição (HTTP ${res.status}).`;
-  }
+  return (await parseErrorBody(res)).message;
 }
 
 export const apiService = {
+  // ----------------------------------------------------------------
+  // Autenticação (Fase 17) — cookie httpOnly; nunca guardar token no browser
+  // ----------------------------------------------------------------
+  /** Usuário + loja da sessão atual. `null` quando não há sessão (401). */
+  async getMe(): Promise<AuthMe | null> {
+    try {
+      const res = await apiFetch(`${API_BASE}/auth/me`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  },
+
+  /** Troca o ID token do Google por uma sessão em cookie. */
+  async loginWithGoogle(credential: string): Promise<AuthMe> {
+    const res = await apiFetch(`${API_BASE}/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }),
+    });
+    if (!res.ok) {
+      const { message, code } = await parseErrorBody(res);
+      throw new ApiRequestError(message, res.status, code);
+    }
+    return await res.json();
+  },
+
+  /** Apaga o cookie de sessão (idempotente). */
+  async logout(): Promise<void> {
+    try {
+      await apiFetch(`${API_BASE}/auth/logout`, { method: 'POST' });
+    } catch {
+      // Sem rede o cookie expira sozinho; o AuthContext limpa o estado local de qualquer forma.
+    }
+  },
+
   // Health check
   async checkHealth(): Promise<{ status: string; database?: string } | null> {
     try {
-      const res = await fetch(`${API_BASE}/health`);
+      const res = await apiFetch(`${API_BASE}/health`);
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -156,7 +243,7 @@ export const apiService = {
   // Produtos
   async getProducts(): Promise<Product[] | null> {
     try {
-      const res = await fetch(`${API_BASE}/products`);
+      const res = await apiFetch(`${API_BASE}/products`);
       if (!res.ok) return null;
       return await res.json();
     } catch (error) {
@@ -167,7 +254,7 @@ export const apiService = {
 
   async createProduct(product: Omit<Product, 'id'>): Promise<Product | null> {
     try {
-      const res = await fetch(`${API_BASE}/products`, {
+      const res = await apiFetch(`${API_BASE}/products`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(product),
@@ -181,7 +268,7 @@ export const apiService = {
 
   async updateProduct(id: string, updates: Partial<Product>): Promise<Product | null> {
     try {
-      const res = await fetch(`${API_BASE}/products/${id}`, {
+      const res = await apiFetch(`${API_BASE}/products/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updates),
@@ -195,7 +282,7 @@ export const apiService = {
 
   async updateStock(id: string, delta: number): Promise<Product | null> {
     try {
-      const res = await fetch(`${API_BASE}/products/${id}/stock`, {
+      const res = await apiFetch(`${API_BASE}/products/${id}/stock`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ delta }),
@@ -209,7 +296,7 @@ export const apiService = {
 
   async deleteProduct(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`${API_BASE}/products/${id}`, {
+      const res = await apiFetch(`${API_BASE}/products/${id}`, {
         method: 'DELETE',
       });
       return res.ok;
@@ -221,7 +308,7 @@ export const apiService = {
   // Loja & Configurações de Identidade
   async getStoreSettings(): Promise<StoreSettings | null> {
     try {
-      const res = await fetch(`${API_BASE}/store`);
+      const res = await apiFetch(`${API_BASE}/store`);
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -231,7 +318,7 @@ export const apiService = {
 
   async updateStoreSettings(settings: Partial<StoreSettings>): Promise<StoreSettings | null> {
     try {
-      const res = await fetch(`${API_BASE}/store`, {
+      const res = await apiFetch(`${API_BASE}/store`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings),
@@ -249,7 +336,7 @@ export const apiService = {
     conversationHistory: ChatHistoryEntry[] = [],
   ): Promise<AIGenerateResult | null> {
     try {
-      const res = await fetch(`${API_BASE}/ai/generate`, {
+      const res = await apiFetch(`${API_BASE}/ai/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message, conversationHistory }),
@@ -271,7 +358,7 @@ export const apiService = {
   // ----------------------------------------------------------------
   async getLeads(): Promise<Lead[] | null> {
     try {
-      const res = await fetch(`${API_BASE}/leads`);
+      const res = await apiFetch(`${API_BASE}/leads`);
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -281,7 +368,7 @@ export const apiService = {
 
   async updateLeadStage(leadId: string, stage: LeadStage): Promise<Lead | null> {
     try {
-      const res = await fetch(`${API_BASE}/leads/${leadId}/stage`, {
+      const res = await apiFetch(`${API_BASE}/leads/${leadId}/stage`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ stage }),
@@ -301,7 +388,7 @@ export const apiService = {
     hours?: number,
   ): Promise<Lead | null> {
     try {
-      const res = await fetch(`${API_BASE}/leads/${leadId}/ai-status`, {
+      const res = await apiFetch(`${API_BASE}/leads/${leadId}/ai-status`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status, hours }),
@@ -321,7 +408,7 @@ export const apiService = {
     urgentReason?: string,
   ): Promise<Lead | null> {
     try {
-      const res = await fetch(`${API_BASE}/leads/${leadId}/urgency`, {
+      const res = await apiFetch(`${API_BASE}/leads/${leadId}/urgency`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ urgent, urgentReason }),
@@ -340,7 +427,7 @@ export const apiService = {
   // ----------------------------------------------------------------
   async getConversations(): Promise<ChatConversation[] | null> {
     try {
-      const res = await fetch(`${API_BASE}/conversations`);
+      const res = await apiFetch(`${API_BASE}/conversations`);
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -353,7 +440,7 @@ export const apiService = {
     text: string,
     sender: 'client' | 'ai' | 'agent',
   ): Promise<SendMessageResult> {
-    const res = await fetch(`${API_BASE}/conversations/${leadId}/messages`, {
+    const res = await apiFetch(`${API_BASE}/conversations/${leadId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, sender }),
@@ -369,7 +456,7 @@ export const apiService = {
     options: { message?: string; persist?: boolean } = {},
   ): Promise<AIReplyResult> {
     const { message, persist = true } = options;
-    const res = await fetch(`${API_BASE}/conversations/${leadId}/ai-reply`, {
+    const res = await apiFetch(`${API_BASE}/conversations/${leadId}/ai-reply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...(message ? { message } : {}), persist }),
@@ -388,35 +475,35 @@ export const apiService = {
    */
   async getWhatsAppInstance(options: { refresh?: boolean } = {}): Promise<WhatsAppInstance> {
     const suffix = options.refresh ? '?refresh=1' : '';
-    const res = await fetch(`${API_BASE}/whatsapp/instance${suffix}`);
+    const res = await apiFetch(`${API_BASE}/whatsapp/instance${suffix}`);
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     return await res.json();
   },
 
   /** Cria a instância da loja de forma idempotente e configura o webhook. */
   async createWhatsAppInstance(): Promise<CreateWhatsAppInstanceResult> {
-    const res = await fetch(`${API_BASE}/whatsapp/instance`, { method: 'POST' });
+    const res = await apiFetch(`${API_BASE}/whatsapp/instance`, { method: 'POST' });
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     return await res.json();
   },
 
   /** Gera um QR Code novo (o QR de `/instance` pode estar em cache/expirado). */
   async connectWhatsAppInstance(): Promise<ConnectWhatsAppInstanceResult> {
-    const res = await fetch(`${API_BASE}/whatsapp/instance/connect`, { method: 'POST' });
+    const res = await apiFetch(`${API_BASE}/whatsapp/instance/connect`, { method: 'POST' });
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     return await res.json();
   },
 
   /** Desconecta o celular e limpa QR/número (a instância continua existindo). */
   async logoutWhatsAppInstance(): Promise<WhatsAppInstance> {
-    const res = await fetch(`${API_BASE}/whatsapp/instance/logout`, { method: 'POST' });
+    const res = await apiFetch(`${API_BASE}/whatsapp/instance/logout`, { method: 'POST' });
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     return await res.json();
   },
 
   /** Reinicia a sessão na Evolution (volta para `CONNECTING` e limpa o QR). */
   async restartWhatsAppInstance(): Promise<WhatsAppInstance> {
-    const res = await fetch(`${API_BASE}/whatsapp/instance/restart`, { method: 'POST' });
+    const res = await apiFetch(`${API_BASE}/whatsapp/instance/restart`, { method: 'POST' });
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     return await res.json();
   },
@@ -426,7 +513,7 @@ export const apiService = {
   // ----------------------------------------------------------------
   /** Configuração atual do modo teste da loja. */
   async getTestMode(): Promise<TestModeConfig> {
-    const res = await fetch(`${API_BASE}/test-mode`);
+    const res = await apiFetch(`${API_BASE}/test-mode`);
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     return await res.json();
   },
@@ -436,7 +523,7 @@ export const apiService = {
     enabled: boolean;
     numbers: string[];
   }): Promise<TestModeConfig> {
-    const res = await fetch(`${API_BASE}/test-mode`, {
+    const res = await apiFetch(`${API_BASE}/test-mode`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
@@ -450,7 +537,7 @@ export const apiService = {
   // ----------------------------------------------------------------
   async getAIConfig(): Promise<AIConfig | null> {
     try {
-      const res = await fetch(`${API_BASE}/ai-config`);
+      const res = await apiFetch(`${API_BASE}/ai-config`);
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -460,7 +547,7 @@ export const apiService = {
 
   async updateAIConfig(config: Partial<AIConfig>): Promise<AIConfig | null> {
     try {
-      const res = await fetch(`${API_BASE}/ai-config`, {
+      const res = await apiFetch(`${API_BASE}/ai-config`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(config),
@@ -478,7 +565,7 @@ export const apiService = {
   // ----------------------------------------------------------------
   async getKnowledge(): Promise<AIKnowledgeItem[] | null> {
     try {
-      const res = await fetch(`${API_BASE}/knowledge`);
+      const res = await apiFetch(`${API_BASE}/knowledge`);
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -492,7 +579,7 @@ export const apiService = {
     source?: 'humano_chat' | 'manual';
   }): Promise<AIKnowledgeItem | null> {
     try {
-      const res = await fetch(`${API_BASE}/knowledge`, {
+      const res = await apiFetch(`${API_BASE}/knowledge`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(item),
@@ -507,7 +594,7 @@ export const apiService = {
 
   async deleteKnowledge(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`${API_BASE}/knowledge/${id}`, { method: 'DELETE' });
+      const res = await apiFetch(`${API_BASE}/knowledge/${id}`, { method: 'DELETE' });
       return res.ok;
     } catch {
       return false;
@@ -527,7 +614,7 @@ export const apiService = {
       if (filters.kind) query.set('kind', filters.kind);
       const suffix = query.toString() ? `?${query.toString()}` : '';
 
-      const res = await fetch(`${API_BASE}/learnings${suffix}`);
+      const res = await apiFetch(`${API_BASE}/learnings${suffix}`);
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -542,7 +629,7 @@ export const apiService = {
     content: string;
     example?: string;
   }): Promise<AILearning> {
-    const res = await fetch(`${API_BASE}/learnings`, {
+    const res = await apiFetch(`${API_BASE}/learnings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
@@ -556,7 +643,7 @@ export const apiService = {
     id: string,
     changes: Partial<Pick<AILearning, 'kind' | 'title' | 'content' | 'example' | 'status'>>,
   ): Promise<AILearning> {
-    const res = await fetch(`${API_BASE}/learnings/${id}`, {
+    const res = await apiFetch(`${API_BASE}/learnings/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(changes),
@@ -567,7 +654,7 @@ export const apiService = {
 
   /** Arquiva o aprendizado (mantém para auditoria). */
   async archiveLearning(id: string): Promise<AILearning> {
-    const res = await fetch(`${API_BASE}/learnings/${id}`, { method: 'DELETE' });
+    const res = await apiFetch(`${API_BASE}/learnings/${id}`, { method: 'DELETE' });
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     const body = await res.json();
     return body.learning as AILearning;
@@ -576,7 +663,7 @@ export const apiService = {
   /** Remove de vez um aprendizado (usado em itens já arquivados). */
   async removeLearning(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`${API_BASE}/learnings/${id}?hard=1`, { method: 'DELETE' });
+      const res = await apiFetch(`${API_BASE}/learnings/${id}?hard=1`, { method: 'DELETE' });
       return res.ok;
     } catch {
       return false;
@@ -595,7 +682,7 @@ export const apiService = {
     rule?: string;
     note?: string;
   }): Promise<LearningFeedbackResult> {
-    const res = await fetch(`${API_BASE}/learnings/feedback`, {
+    const res = await apiFetch(`${API_BASE}/learnings/feedback`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
@@ -609,7 +696,7 @@ export const apiService = {
   // ----------------------------------------------------------------
   /** Analisa N conversas sem chamar IA: autores, contagens e loja detectada por arquivo. */
   async parseLearningImport(files: ImportFileInput[]): Promise<ImportParseResult> {
-    const res = await fetch(`${API_BASE}/learnings/import/parse`, {
+    const res = await apiFetch(`${API_BASE}/learnings/import/parse`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ files }),
@@ -623,7 +710,7 @@ export const apiService = {
     files: ImportFileInput[],
     ownerNames: string[] = [],
   ): Promise<LearningImportCreateResult> {
-    const res = await fetch(`${API_BASE}/learnings/import`, {
+    const res = await apiFetch(`${API_BASE}/learnings/import`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ files, ownerNames }),
@@ -636,7 +723,7 @@ export const apiService = {
   async getLearningImport(
     id: string,
   ): Promise<{ batch: KnowledgeImportBatch; candidates: AILearning[] }> {
-    const res = await fetch(`${API_BASE}/learnings/import/${id}`);
+    const res = await apiFetch(`${API_BASE}/learnings/import/${id}`);
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     return await res.json();
   },
@@ -647,7 +734,7 @@ export const apiService = {
     approvedIds: string[],
     edited?: Record<string, { title?: string; content?: string; example?: string | null }>,
   ): Promise<LearningImportApplyResult> {
-    const res = await fetch(`${API_BASE}/learnings/import/${id}/apply`, {
+    const res = await apiFetch(`${API_BASE}/learnings/import/${id}/apply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ approvedIds, ...(edited ? { edited } : {}) }),
@@ -661,7 +748,7 @@ export const apiService = {
   // ----------------------------------------------------------------
   async getQuickReplies(): Promise<QuickReply[] | null> {
     try {
-      const res = await fetch(`${API_BASE}/quick-replies`);
+      const res = await apiFetch(`${API_BASE}/quick-replies`);
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -670,7 +757,7 @@ export const apiService = {
   },
 
   async createQuickReply(reply: Omit<QuickReply, 'id'>): Promise<QuickReply> {
-    const res = await fetch(`${API_BASE}/quick-replies`, {
+    const res = await apiFetch(`${API_BASE}/quick-replies`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(reply),
@@ -681,7 +768,7 @@ export const apiService = {
 
   async deleteQuickReply(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`${API_BASE}/quick-replies/${id}`, { method: 'DELETE' });
+      const res = await apiFetch(`${API_BASE}/quick-replies/${id}`, { method: 'DELETE' });
       return res.ok;
     } catch {
       return false;
@@ -705,7 +792,7 @@ export const apiService = {
       if (params.limit) query.set('limit', String(params.limit));
 
       const suffix = query.toString() ? `?${query.toString()}` : '';
-      const res = await fetch(`${API_BASE}/dev-logs${suffix}`);
+      const res = await apiFetch(`${API_BASE}/dev-logs${suffix}`);
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -716,7 +803,7 @@ export const apiService = {
   async diagnoseDevLog(
     id: string,
   ): Promise<{ diagnosis: string; model: string; tokensUsed: number; latencyMs: number }> {
-    const res = await fetch(`${API_BASE}/dev-logs/${id}/diagnose`, { method: 'POST' });
+    const res = await apiFetch(`${API_BASE}/dev-logs/${id}/diagnose`, { method: 'POST' });
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     return await res.json();
   },

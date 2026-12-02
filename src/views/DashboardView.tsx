@@ -1,5 +1,6 @@
 import React from 'react';
 import { useCRM } from '../context/CRMContext';
+import { useAuth } from '../auth/AuthContext';
 import { 
   Zap, 
   MessageSquare, 
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 
 export const DashboardView: React.FC = () => {
+  const { canAdmin } = useAuth();
   const { 
     leads, 
     setCurrentView, 
@@ -203,28 +205,30 @@ export const DashboardView: React.FC = () => {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           
-          {/* Dica 1: Comunicação da IA */}
-          <div className="p-4 rounded-xl bg-gray-50 border border-gray-200/80 hover:border-brand-200 transition-all flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-bold text-gray-800">Ajustar Tom para Clientes de Bordo</span>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold">Tom Consultivo</span>
+          {/* Dica 1: Comunicação da IA (somente ADMIN — SELLER não altera a IA) */}
+          {canAdmin && (
+            <div className="p-4 rounded-xl bg-gray-50 border border-gray-200/80 hover:border-brand-200 transition-all flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs font-bold text-gray-800">Ajustar Tom para Clientes de Bordo</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold">Tom Consultivo</span>
+                </div>
+                <p className="text-xs text-gray-600 leading-relaxed">
+                  68% dos seus clientes têm dúvidas sobre as regras de 10kg da ANAC (Latam/Gol/Azul). Sugerimos ativar o tom <strong>Consultivo</strong> na IA para passar mais segurança técnica antes do preço.
+                </p>
               </div>
-              <p className="text-xs text-gray-600 leading-relaxed">
-                68% dos seus clientes têm dúvidas sobre as regras de 10kg da ANAC (Latam/Gol/Azul). Sugerimos ativar o tom <strong>Consultivo</strong> na IA para passar mais segurança técnica antes do preço.
-              </p>
+              <div className="mt-3 pt-3 border-t border-gray-200 flex items-center justify-between">
+                <span className="text-[11px] text-gray-400">Impacto previsto: +15% de fechamento</span>
+                <button
+                  onClick={() => setCurrentView('ai_config')}
+                  className="text-xs font-semibold text-brand-500 hover:text-brand-600 flex items-center gap-1"
+                >
+                  Ajustar Linguagem da IA
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-            <div className="mt-3 pt-3 border-t border-gray-200 flex items-center justify-between">
-              <span className="text-[11px] text-gray-400">Impacto previsto: +15% de fechamento</span>
-              <button 
-                onClick={() => setCurrentView('ai_config')}
-                className="text-xs font-semibold text-brand-500 hover:text-brand-600 flex items-center gap-1"
-              >
-                Ajustar Linguagem da IA
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+          )}
 
           {/* Dica 2: Follow-up Automático */}
           <div className="p-4 rounded-xl bg-gray-50 border border-gray-200/80 hover:border-brand-200 transition-all flex flex-col justify-between">
@@ -274,24 +278,26 @@ export const DashboardView: React.FC = () => {
           </p>
         </div>
 
-        {/* Card de Configuração de Marca / Cores */}
-        <div 
-          onClick={() => setCurrentView('settings')}
-          className="bg-white p-5 rounded-xl border border-gray-100 shadow-xs hover:border-brand-300 hover:shadow-md transition-all cursor-pointer group"
-        >
-          <div className="flex items-center justify-between mb-2">
-            <div className="w-9 h-9 rounded-lg bg-brand-50 text-brand-500 flex items-center justify-center">
-              <Sparkles className="w-5 h-5" />
+        {/* Card de Configuração de Marca / Cores (somente ADMIN) */}
+        {canAdmin && (
+          <div
+            onClick={() => setCurrentView('settings')}
+            className="bg-white p-5 rounded-xl border border-gray-100 shadow-xs hover:border-brand-300 hover:shadow-md transition-all cursor-pointer group"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <div className="w-9 h-9 rounded-lg bg-brand-50 text-brand-500 flex items-center justify-center">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <span className="text-xs text-brand-500 font-bold flex items-center gap-1">
+                Personalizar <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+              </span>
             </div>
-            <span className="text-xs text-brand-500 font-bold flex items-center gap-1">
-              Personalizar <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-            </span>
+            <h3 className="text-sm font-bold text-graphite-900">Cores & Marca (White-label)</h3>
+            <p className="text-xs text-gray-500 mt-1">
+              Paleta terracota extraída da logo da loja. Altere logos e temas para outros clientes.
+            </p>
           </div>
-          <h3 className="text-sm font-bold text-graphite-900">Cores & Marca (White-label)</h3>
-          <p className="text-xs text-gray-500 mt-1">
-            Paleta terracota extraída da logo da loja. Altere logos e temas para outros clientes.
-          </p>
-        </div>
+        )}
 
         {/* Card de Redirecionamento para Grupo VIP */}
         <div 

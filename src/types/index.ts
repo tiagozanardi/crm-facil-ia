@@ -244,3 +244,28 @@ export interface DevLogSummary {
   byService: Record<string, number>;
   firstLogAt: string | null;
 }
+
+// ----------------------------------------------------------------
+// Autenticação com Google (Fase 17)
+// ----------------------------------------------------------------
+export type UserRole = 'ADMIN' | 'SELLER' | 'DEV';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  avatarUrl: string | null;
+}
+
+export interface AuthStore {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+/** Resposta de `GET /api/auth/me` e `POST /api/auth/google`. */
+export interface AuthMe {
+  user: AuthUser;
+  store: AuthStore;
+}

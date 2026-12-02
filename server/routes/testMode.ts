@@ -7,8 +7,10 @@
  */
 
 import { Router } from 'express';
+import { Role } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
+import { requireRole } from '../auth/middleware.js';
 import {
   MAX_TEST_MODE_NUMBERS,
   normalizeTestNumbers,
@@ -33,10 +35,10 @@ function isDatabaseUnavailable(error: unknown): boolean {
   return typeof code === 'string' && DATABASE_UNAVAILABLE_CODES.has(code);
 }
 
-// GET /api/test-mode - configuração atual da loja
-testModeRouter.get('/', async (_req, res) => {
+// GET /api/test-mode - configuração atual da loja (todos leem; só ADMIN altera)
+testModeRouter.get('/', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     return res.json(
       toPayload({
         enabled: store.testModeEnabled === true,
@@ -55,10 +57,10 @@ testModeRouter.get('/', async (_req, res) => {
   }
 });
 
-// PUT /api/test-mode - liga/desliga e substitui a lista de números
-testModeRouter.put('/', async (req, res) => {
+// PUT /api/test-mode - liga/desliga e substitui a lista de números (ADMIN)
+testModeRouter.put('/', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const { enabled, numbers } = req.body ?? {};
 
     if (enabled !== undefined && typeof enabled !== 'boolean') {

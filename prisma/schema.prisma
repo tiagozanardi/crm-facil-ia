@@ -76,6 +76,12 @@ model User {
   passwordHash String?
   role         Role      @default(SELLER)
   active       Boolean   @default(true)
+
+  // Autenticação com Google (Fase 17): `sub` do ID token e dados do perfil.
+  googleId     String?   @unique
+  avatarUrl    String?
+  lastLoginAt  DateTime?
+
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 

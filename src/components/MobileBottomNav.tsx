@@ -1,28 +1,47 @@
 import React from 'react';
 import { useCRM, ViewType } from '../context/CRMContext';
-import { 
-  LayoutDashboard, 
-  Columns3, 
-  MessageSquare, 
-  Bot, 
-  Settings
+import { useAuth } from '../auth/AuthContext';
+import {
+  LayoutDashboard,
+  Columns3,
+  MessageSquare,
+  Bot,
+  Settings,
+  Package,
+  TrendingUp,
 } from 'lucide-react';
+
+interface BottomItem {
+  id: ViewType;
+  label: string;
+  icon: React.ElementType;
+  badge?: number;
+}
 
 export const MobileBottomNav: React.FC = () => {
   const { currentView, setCurrentView, leads, conversations } = useCRM();
+  const { canAdmin } = useAuth();
 
   const urgentCount = leads.filter(l => l.urgent).length;
   const unreadCount = Object.values(conversations).reduce((acc, conv) => {
     return acc + conv.messages.filter(m => m.sender === 'client' && !m.read).length;
   }, 0);
 
-  const navItems = [
-    { id: 'dashboard' as ViewType, label: 'Início', icon: LayoutDashboard, badge: urgentCount },
-    { id: 'kanban' as ViewType, label: 'Kanban', icon: Columns3 },
-    { id: 'chats' as ViewType, label: 'Chats', icon: MessageSquare, badge: unreadCount },
-    { id: 'ai_config' as ViewType, label: 'IA Agente', icon: Bot },
-    { id: 'settings' as ViewType, label: 'Ajustes', icon: Settings },
-  ];
+  const navItems: BottomItem[] = canAdmin
+    ? [
+        { id: 'dashboard', label: 'Início', icon: LayoutDashboard, badge: urgentCount },
+        { id: 'kanban', label: 'Kanban', icon: Columns3 },
+        { id: 'chats', label: 'Chats', icon: MessageSquare, badge: unreadCount },
+        { id: 'ai_config', label: 'IA Agente', icon: Bot },
+        { id: 'settings', label: 'Ajustes', icon: Settings },
+      ]
+    : [
+        { id: 'dashboard', label: 'Início', icon: LayoutDashboard, badge: urgentCount },
+        { id: 'kanban', label: 'Kanban', icon: Columns3 },
+        { id: 'chats', label: 'Chats', icon: MessageSquare, badge: unreadCount },
+        { id: 'products', label: 'Produtos', icon: Package },
+        { id: 'funnel', label: 'Funil', icon: TrendingUp },
+      ];
 
   return (
     <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-gray-200 px-2 py-1 flex items-center justify-around shadow-lg">

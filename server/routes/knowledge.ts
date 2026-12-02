@@ -1,7 +1,8 @@
 import { Router } from 'express';
-import { KnowledgeSource } from '@prisma/client';
+import { KnowledgeSource, Role } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
+import { requireRole } from '../auth/middleware.js';
 import { APP_TIME_ZONE } from '../helpers/mappers.js';
 
 export const knowledgeRouter = Router();
@@ -30,9 +31,9 @@ function formatKnowledge(item: {
 }
 
 // GET /api/knowledge - Base de conhecimento (RAG) da loja
-knowledgeRouter.get('/', async (_req, res) => {
+knowledgeRouter.get('/', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const items = await prisma.aIKnowledge.findMany({
       where: { storeId: store.id },
       orderBy: { createdAt: 'desc' },
@@ -46,10 +47,10 @@ knowledgeRouter.get('/', async (_req, res) => {
   }
 });
 
-// POST /api/knowledge - Ensina a IA com uma pergunta/resposta
-knowledgeRouter.post('/', async (req, res) => {
+// POST /api/knowledge - Ensina a IA com uma pergunta/resposta (ADMIN)
+knowledgeRouter.post('/', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const { question, answer, source } = req.body ?? {};
 
     if (!question || typeof question !== 'string' || question.trim() === '') {
@@ -75,10 +76,13 @@ knowledgeRouter.post('/', async (req, res) => {
   }
 });
 
-// DELETE /api/knowledge/:id - Remove um conhecimento da base
-knowledgeRouter.delete('/:id', async (req, res) => {
+// DELETE /api/knowledge/:id - Remove um conhecimento da base (ADMIN)
+knowledgeRouter.delete('/:id', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    await prisma.aIKnowledge.delete({ where: { id: req.params.id } });
+    const store = getRequestStore(req);
+    await prisma.aIKnowledge.delete({
+      where: { id: String(req.params.id), storeId: store.id },
+    });
     res.json({ success: true, id: req.params.id });
   } catch (error: any) {
     if (error?.code === 'P2025') {

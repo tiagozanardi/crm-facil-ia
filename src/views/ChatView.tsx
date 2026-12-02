@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useCRM } from '../context/CRMContext';
+import { useAuth } from '../auth/AuthContext';
 import { Product, ChatMessage } from '../types';
 import { apiService } from '../services/api';
 import { 
@@ -72,6 +73,7 @@ function renderMessageStatus(status?: ChatMessage['status']) {
 }
 
 export const ChatView: React.FC = () => {
+  const { canAdmin } = useAuth();
   const { 
     leads, 
     conversations, 
@@ -490,13 +492,15 @@ export const ChatView: React.FC = () => {
                   {whatsappBanner.text}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setCurrentView('settings')}
-                className="shrink-0 text-xs font-bold underline hover:opacity-80 self-start sm:self-auto"
-              >
-                Abrir Conexão WhatsApp
-              </button>
+              {canAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setCurrentView('settings')}
+                  className="shrink-0 text-xs font-bold underline hover:opacity-80 self-start sm:self-auto"
+                >
+                  Abrir Conexão WhatsApp
+                </button>
+              )}
             </div>
           )}
 
@@ -598,8 +602,8 @@ export const ChatView: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Recurso de Aprendizado da IA: Quando o humano respondeu */}
-                    {isAgent && (
+                    {/* Recurso de Aprendizado da IA: Quando o humano respondeu (ADMIN) */}
+                    {isAgent && canAdmin && (
                       <div className="mt-2 pt-1.5 border-t border-white/20 flex items-center justify-between text-[10px]">
                         <button
                           onClick={() => handleTeachAI(msg.text, msg.id)}

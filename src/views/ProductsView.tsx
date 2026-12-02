@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useCRM } from '../context/CRMContext';
+import { useAuth } from '../auth/AuthContext';
 import { Product, ProductCategory } from '../types';
 import { 
   Package, 
@@ -22,6 +23,7 @@ import {
 
 export const ProductsView: React.FC = () => {
   const { products, addProduct, updateProduct, deleteProduct, updateProductStock, addNotification } = useCRM();
+  const { canAdmin } = useAuth();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -162,13 +164,15 @@ export const ProductsView: React.FC = () => {
           </p>
         </div>
 
-        <button 
-          onClick={openNewProductModal}
-          className="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-semibold hover:bg-brand-600 transition-colors flex items-center gap-2 shadow-xs shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Cadastrar Novo Produto
-        </button>
+        {canAdmin && (
+          <button
+            onClick={openNewProductModal}
+            className="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-semibold hover:bg-brand-600 transition-colors flex items-center gap-2 shadow-xs shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Cadastrar Novo Produto
+          </button>
+        )}
       </div>
 
       {/* Métricas Rápidas de Estoque */}
@@ -293,23 +297,25 @@ export const ProductsView: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Botões de Ação na Imagem */}
-                  <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
-                    <button
-                      onClick={() => openEditModal(prod)}
-                      className="p-1.5 rounded-lg bg-white/90 text-gray-700 hover:bg-white hover:text-brand-600 shadow-xs transition-colors backdrop-blur-xs"
-                      title="Editar Produto"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => deleteProduct(prod.id)}
-                      className="p-1.5 rounded-lg bg-white/90 text-gray-700 hover:bg-white hover:text-rose-600 shadow-xs transition-colors backdrop-blur-xs"
-                      title="Remover Produto"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  {/* Botões de Ação na Imagem (somente ADMIN) */}
+                  {canAdmin && (
+                    <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
+                      <button
+                        onClick={() => openEditModal(prod)}
+                        className="p-1.5 rounded-lg bg-white/90 text-gray-700 hover:bg-white hover:text-brand-600 shadow-xs transition-colors backdrop-blur-xs"
+                        title="Editar Produto"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => deleteProduct(prod.id)}
+                        className="p-1.5 rounded-lg bg-white/90 text-gray-700 hover:bg-white hover:text-rose-600 shadow-xs transition-colors backdrop-blur-xs"
+                        title="Remover Produto"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Conteúdo do Card */}
@@ -349,25 +355,31 @@ export const ProductsView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Rodapé do Card: Controle Rápido de Estoque (+ e -) */}
+              {/* Rodapé do Card: Controle Rápido de Estoque (+ e -, somente ADMIN) */}
               <div className="px-4 py-3 bg-gray-50/70 border-t border-gray-100 flex items-center justify-between">
-                <span className="text-xs font-medium text-gray-500">Ajustar estoque:</span>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => updateProductStock(prod.id, -1)}
-                    disabled={prod.stock === 0}
-                    className="w-7 h-7 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 font-bold text-sm flex items-center justify-center disabled:opacity-40 transition-colors shadow-2xs"
-                  >
-                    -
-                  </button>
-                  <span className="text-xs font-bold text-graphite-900 w-8 text-center">{prod.stock}</span>
-                  <button
-                    onClick={() => updateProductStock(prod.id, 1)}
-                    className="w-7 h-7 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 font-bold text-sm flex items-center justify-center transition-colors shadow-2xs"
-                  >
-                    +
-                  </button>
-                </div>
+                <span className="text-xs font-medium text-gray-500">
+                  {canAdmin ? 'Ajustar estoque:' : 'Estoque:'}
+                </span>
+                {canAdmin ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => updateProductStock(prod.id, -1)}
+                      disabled={prod.stock === 0}
+                      className="w-7 h-7 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 font-bold text-sm flex items-center justify-center disabled:opacity-40 transition-colors shadow-2xs"
+                    >
+                      -
+                    </button>
+                    <span className="text-xs font-bold text-graphite-900 w-8 text-center">{prod.stock}</span>
+                    <button
+                      onClick={() => updateProductStock(prod.id, 1)}
+                      className="w-7 h-7 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 font-bold text-sm flex items-center justify-center transition-colors shadow-2xs"
+                    >
+                      +
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-xs font-bold text-graphite-900">{prod.stock} un.</span>
+                )}
               </div>
 
             </div>

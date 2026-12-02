@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { CRMProvider, useCRM } from './context/CRMContext';
+import React, { useEffect, useState } from 'react';
+import { AuthProvider, useAuth } from './auth/AuthContext';
+import { CRMProvider, useCRM, type ViewType } from './context/CRMContext';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -16,10 +17,43 @@ import { FollowUpView } from './views/FollowUpView';
 import { PostSaleView } from './views/PostSaleView';
 import { SettingsView } from './views/SettingsView';
 import { DevAdminView } from './views/DevAdminView';
+import { LoginView } from './views/LoginView';
+
+/** Telas de configuração/playbook: somente ADMIN. */
+const ADMIN_ONLY_VIEWS: ViewType[] = ['settings', 'ai_config', 'ai_learnings'];
+
+const SplashScreen: React.FC = () => (
+  <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center gap-4">
+    <div className="w-14 h-14 rounded-full border border-gray-200 overflow-hidden bg-white flex items-center justify-center shadow-sm">
+      <img
+        src="/logo-malas-slz.jpg"
+        alt="Malas SLZ"
+        className="w-full h-full object-cover"
+        onError={(event) => {
+          (event.currentTarget as HTMLElement).style.display = 'none';
+        }}
+      />
+    </div>
+    <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
+      <span className="w-4 h-4 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
+      Abrindo o CRM...
+    </div>
+  </div>
+);
 
 const MainContent: React.FC = () => {
-  const { currentView } = useCRM();
+  const { currentView, setCurrentView } = useCRM();
+  const { canAdmin, canDev } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Defesa em profundidade: mesmo com estado antigo/URL manual, SELLER não abre telas de admin.
+  useEffect(() => {
+    const blockedByRole = ADMIN_ONLY_VIEWS.includes(currentView) && !canAdmin;
+    const blockedDev = currentView === 'dev_admin' && !canDev;
+    if (blockedByRole || blockedDev) {
+      setCurrentView('dashboard');
+    }
+  }, [currentView, canAdmin, canDev, setCurrentView]);
 
   const renderView = () => {
     switch (currentView) {
@@ -34,17 +68,17 @@ const MainContent: React.FC = () => {
       case 'products':
         return <ProductsView />;
       case 'ai_config':
-        return <AILanguageView />;
+        return canAdmin ? <AILanguageView /> : <DashboardView />;
       case 'ai_learnings':
-        return <AILearningsView />;
+        return canAdmin ? <AILearningsView /> : <DashboardView />;
       case 'follow_up':
         return <FollowUpView />;
       case 'post_sale':
         return <PostSaleView />;
       case 'settings':
-        return <SettingsView />;
+        return canAdmin ? <SettingsView /> : <DashboardView />;
       case 'dev_admin':
-        return <DevAdminView />;
+        return canDev ? <DevAdminView /> : <DashboardView />;
       default:
         return <DashboardView />;
     }
@@ -55,9 +89,9 @@ const MainContent: React.FC = () => {
       <Header onOpenMobileMenu={() => setMobileMenuOpen(true)} />
 
       <div className="flex-1 flex max-w-7xl w-full mx-auto">
-        <Sidebar 
-          mobileOpen={mobileMenuOpen} 
-          onCloseMobile={() => setMobileMenuOpen(false)} 
+        <Sidebar
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
         />
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0 overflow-y-auto">
@@ -70,10 +104,24 @@ const MainContent: React.FC = () => {
   );
 };
 
-export default function App() {
+/** Splash → LoginView → aplicação (com CRMProvider só depois da autenticação). */
+const AuthGate: React.FC = () => {
+  const { user, loading } = useAuth();
+
+  if (loading) return <SplashScreen />;
+  if (!user) return <LoginView />;
+
   return (
-    <CRMProvider>
+    <CRMProvider key={user.id}>
       <MainContent />
     </CRMProvider>
+  );
+};
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AuthGate />
+    </AuthProvider>
   );
 }

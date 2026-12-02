@@ -3,11 +3,13 @@ import {
   AITone,
   CTAStrategy,
   EmojiIntensity,
+  Role,
   SlangType,
   type AIConfig as PrismaAIConfig,
 } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
+import { requireRole } from '../auth/middleware.js';
 
 export const aiConfigRouter = Router();
 
@@ -63,10 +65,10 @@ async function ensureAIConfig(storeId: string): Promise<PrismaAIConfig> {
   return prisma.aIConfig.create({ data: { storeId } });
 }
 
-// GET /api/ai-config - Configuração de linguagem da IA da loja
-aiConfigRouter.get('/', async (_req, res) => {
+// GET /api/ai-config - Configuração de linguagem da IA da loja (leitura para todos os papéis)
+aiConfigRouter.get('/', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const config = await ensureAIConfig(store.id);
     res.json(formatAIConfig(config));
   } catch (error: any) {
@@ -75,10 +77,10 @@ aiConfigRouter.get('/', async (_req, res) => {
   }
 });
 
-// PUT /api/ai-config - Atualiza tom, emojis, gírias, CTA e horários
-aiConfigRouter.put('/', async (req, res) => {
+// PUT /api/ai-config - Atualiza tom, emojis, gírias, CTA e horários (ADMIN)
+aiConfigRouter.put('/', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     await ensureAIConfig(store.id);
 
     const {

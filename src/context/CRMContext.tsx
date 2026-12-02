@@ -24,8 +24,9 @@ import {
   initialKnowledge,
   initialProducts 
 } from '../mock/initialData';
-import { apiService } from '../services/api';
+import { apiService, FORBIDDEN_EVENT } from '../services/api';
 import { mergeConversations, mergeLeads } from './conversationMerge';
+import { useAuth } from '../auth/AuthContext';
 import type {
   ConnectWhatsAppInstanceResult,
   CreateWhatsAppInstanceResult,
@@ -185,6 +186,9 @@ interface CRMContextType {
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
 
 export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Fase 17: papel do usuário logado decide o que carregar e o que pode ser provisionado.
+  const { user, store: authStore, canAdmin, canDev } = useAuth();
+
   const [currentView, setCurrentView] = useState<ViewType>('dashboard');
   const [leads, setLeads] = useState<Lead[]>(initialLeads);
   const [conversations, setConversations] = useState<Record<string, ChatConversation>>(initialConversations);
@@ -234,6 +238,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     async function loadBackendData() {
       try {
+        // Área Dev só existe para ADMIN/DEV: não gera 403 desnecessário ao logar como SELLER.
+        const devLogsPromise = canDev
+          ? apiService.getDevLogs({ limit: 50 })
+          : Promise.resolve(null);
+
         const [
           backendProducts,
           backendStore,
@@ -251,7 +260,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           apiService.getAIConfig(),
           apiService.getKnowledge(),
           apiService.getQuickReplies(),
-          apiService.getDevLogs({ limit: 50 }),
+          devLogsPromise,
         ]);
 
         if (!isMounted) return;
@@ -297,7 +306,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [canDev]);
 
   const addNotification = useCallback((msg: string) => {
     setNotification(msg);
@@ -315,6 +324,23 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.clearTimeout(notificationTimerRef.current);
     }
   }, []);
+
+  // Fase 17: DEV entra com a Área Dev habilitada; SELLER nunca a vê.
+  useEffect(() => {
+    if (user?.role === 'DEV') setDevMode(true);
+    if (!canDev) setDevMode(false);
+  }, [user?.role, canDev]);
+
+  // 403 da API (ex.: SELLER tentando uma ação de ADMIN) vira aviso amigável.
+  useEffect(() => {
+    const handleForbidden = (event: Event) => {
+      const message = (event as CustomEvent<{ message?: string }>).detail?.message;
+      addNotification(`⚠️ ${message || 'Seu perfil não tem permissão para esta ação.'}`);
+    };
+
+    window.addEventListener(FORBIDDEN_EVENT, handleForbidden);
+    return () => window.removeEventListener(FORBIDDEN_EVENT, handleForbidden);
+  }, [addNotification]);
 
   // ----------------------------------------------------------------
   // Conexão WhatsApp — funções compartilhadas
@@ -488,6 +514,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // background assim que o app carrega. A tela de Configurações abre com o QR pronto
   // (ou com "Preparando conexão...") em vez de esperar o clique.
   useEffect(() => {
+    if (!canAdmin) return;
     if (whatsappLoading || !whatsapp || whatsapp.id !== null) return;
     if (autoProvisionStartedRef.current) return;
 
@@ -495,7 +522,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void provisionWhatsApp().catch(() => {
       // O card de Configurações exibe o erro e oferece "Tentar novamente".
     });
-  }, [whatsapp, whatsappLoading, provisionWhatsApp]);
+  }, [whatsapp, whatsappLoading, provisionWhatsApp, canAdmin]);
 
   const updateLeadStage = (id: string, stage: LeadStage) => {
     setLeads(prev => prev.map(l => l.id === id ? { ...l, stage } : l));
@@ -622,7 +649,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           level: 'info',
           service: 'CRM_Webhook',
           message: `Atendente humano respondeu lead ${leadId}. IA pausada por ${storeSettings.interventionPauseHours}h.`,
-          storeId: 'malas-slz'
+          storeId: authStore?.id ?? ''
         },
         ...prev
       ]);
@@ -694,7 +721,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         service: 'OpenAI',
         message: `IA gerou resposta no chat do lead ${leadId}${persist ? '' : ' (sugestão)'}. Modelo: ${result.model} • ${result.tokensUsed} tokens • ${result.latencyMs}ms.`,
         details: { model: result.model, tokensUsed: result.tokensUsed, latencyMs: result.latencyMs },
-        storeId: 'malas-slz'
+        storeId: authStore?.id ?? ''
       },
       ...prev
     ]);
@@ -799,7 +826,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         level: 'info',
         service: 'Gemini',
         message: `Novo chunk de conhecimento incorporado ao RAG da loja malas-slz. Pergunta: "${referenceQuestion.substring(0, 30)}..."`,
-        storeId: 'malas-slz'
+        storeId: authStore?.id ?? ''
       },
       ...prev
     ]);

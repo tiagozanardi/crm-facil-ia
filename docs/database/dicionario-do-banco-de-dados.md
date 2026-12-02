@@ -2,7 +2,7 @@
 
 > **Público-alvo:** desenvolvedor(a) júnior que acabou de receber acesso ao banco e nunca viu este projeto.
 > **Objetivo:** explicar, tabela por tabela, *o que é*, *para que serve*, *quem escreve/lê* e *as pegadinhas* de cada campo.
-> **Fonte da verdade:** `prisma/schema.prisma` (este documento foi conferido contra o banco real — **13 tabelas, 14 enums, 15 chaves estrangeiras, 153 colunas e 34 índices** gerenciados pelo Prisma; `_prisma_migrations` fica de fora dessas contagens).
+> **Fonte da verdade:** `prisma/schema.prisma` (este documento foi conferido contra o banco real — **15 tabelas, 18 enums, 19 chaves estrangeiras, 187 colunas e 41 índices** gerenciados pelo Prisma; `_prisma_migrations` fica de fora dessas contagens).
 > **Última atualização:** 2026-12-01 · **Banco:** PostgreSQL no Supabase · **ORM:** Prisma 6
 > **Onda 1 / Modo Teste:** `stores.testModeEnabled` e `stores.testModeNumbers` (migration `20261123120000_modo_teste_allowlist`) e as colunas de envio da Evolution em `messages`/`ai_configs` (migration `20261118153000_whatsapp_onda1`).
 > **Memória do lead (2026-12-01):** `lead_memories` + `ai_configs.memoryEnabled`/`historyTokenBudget` (migration `20261201190000_memoria_do_lead`).
@@ -180,9 +180,9 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 
 ### 5.2 `users` — atendentes e administradores
 
-**Para que serve:** pessoas que operam o CRM (1 a 5 atendentes + admin/dev).
-**Quem escreve:** seed (hoje). **Quem lê:** atribuição de lead (`leads.assignedToId`) e telas de equipe.
-**Importante:** **ainda não existe login/autenticação implementado** — `passwordHash` está sempre `NULL` e a senha não é usada. É preparação para a fase de autenticação.
+**Para que serve:** pessoas que operam o CRM (1 a 5 atendentes + admin/dev). É a lista de **convites** do login com Google.
+**Quem escreve:** seed (`npm run seed:auth`), o primeiro login (atualiza `googleId`/`avatarUrl`/`lastLoginAt`) e ajustes manuais de convite.
+**Importante:** desde a Fase 17 o login é **por convite**: o e-mail precisa existir aqui com `active = true`. O JWT da sessão guarda só o `id`; papel/loja/`active` são relidos do banco a cada request. `passwordHash` continua vazio (sem senha local).
 
 | Coluna | Tipo | Nulo? | Padrão | Descrição |
 |---|---|:--:|---|---|
@@ -191,12 +191,15 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 | `name` | text | — | — | Nome do atendente. |
 | `email` | text | — | — | **Unique** no banco; login futuro. |
 | `passwordHash` | text | sim | — | Hash da senha (vazio hoje; não usar em produção sem auth). |
-| `role` | enum `Role` | — | `SELLER` | `ADMIN`, `SELLER` ou `DEV`. |
-| `active` | boolean | — | `true` | Desativa sem apagar histórico. |
+| `role` | enum `Role` | — | `SELLER` | `ADMIN` (tudo), `SELLER` (atendimento/produtos, sem configurações) ou `DEV` (logs/diagnóstico + leitura). Validado no backend por `requireRole`. |
+| `active` | boolean | — | `true` | Desativa sem apagar histórico. **Revoga a sessão na hora**: o middleware recarrega o usuário do banco a cada request. |
+| `googleId` | text | sim | — | **Unique** (Fase 17). `sub` do ID token do Google; preenchido no primeiro login. Vários `NULL` convivem no Postgres. |
+| `avatarUrl` | text | sim | — | Foto do perfil Google, usada no Header. |
+| `lastLoginAt` | timestamp | sim | — | Último login bem-sucedido (auditoria). |
 | `createdAt` / `updatedAt` | timestamp | — | `now()` / Prisma | Auditoria. |
 
 **Relações:** `store`; `assignedLeads` (leads em que é responsável).
-**Índices:** PK `id`; unique `email`; índice `(storeId)` para listar a equipe de uma loja.
+**Índices:** PK `id`; unique `email`; unique `googleId`; índice `(storeId)` para listar a equipe de uma loja.
 
 ---
 
@@ -577,12 +580,13 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 
 ### 5.12 Visão consolidada dos índices
 
-O banco tem **40 índices gerenciados pelo Prisma**: **15 chaves primárias** + **25 índices de busca/unicidade** (Fase 10, mais os da Onda 1, da memória do lead e do aprendizado da IA). Ordem das colunas importa: um índice `(a, b)` atende consultas por `a` ou por `a + b`, mas **não** só por `b`.
+O banco tem **41 índices gerenciados pelo Prisma**: **15 chaves primárias** + **26 índices de busca/unicidade** (Fase 10, mais os da Onda 1, da memória do lead, do aprendizado da IA e o unique `users.googleId`). Ordem das colunas importa: um índice `(a, b)` atende consultas por `a` ou por `a + b`, mas **não** só por `b`.
 
 | Índice | Tabela | Colunas | Por que existe |
 |---|---|---|---|
 | `stores_slug_key` | `stores` | `slug` (unique) | `getDefaultStore()` busca por slug |
 | `users_email_key` | `users` | `email` (unique) | Login futuro + evita duplicidade |
+| `users_googleId_key` | `users` | `googleId` (unique) | Vincula a conta Google; vários `NULL` permitidos |
 | `users_storeId_idx` | `users` | `storeId` | Listar equipe da loja |
 | `products_storeId_active_idx` | `products` | `storeId, active` | Catálogo ativo da loja (API e IA) |
 | `leads_storeId_stage_idx` | `leads` | `storeId, stage` | Funil/Kanban por estágio |
@@ -777,19 +781,22 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 5. **Estágio e IA duplicados.** `leads` e `conversations` guardam `stage`/`aiStatus`/`pausedUntil`. Sempre atualize os dois (use `server/services/leadState.ts`).
 6. **`leads.unreadCount` só cresce.** O incremento acontece ao receber mensagem de cliente, mas nada decrementa. O badge da sidebar usa `messages.read`, não este campo. Se for implementar "marcar como lido", faça os dois.
 7. **`phone` é texto livre.** Existem `(98) 99123-4455`, `+55 98 ...` etc. Qualquer busca por telefone precisa normalizar (só dígitos).
-8. **Índices só funcionam se a consulta casar com o prefixo.** O banco tem 40 índices (ver 5.12), mas um índice `(storeId, stage)` não ajuda uma query ordenada só por `createdAt`. Antes de otimizar, rode `EXPLAIN (ANALYZE)` e veja se aparece `Index Scan`. Em tabelas de demonstração o planejador pode preferir `Seq Scan` por causa do volume — isso não significa que o índice está errado.
+8. **Índices só funcionam se a consulta casar com o prefixo.** O banco tem 41 índices (ver 5.12), mas um índice `(storeId, stage)` não ajuda uma query ordenada só por `createdAt`. Antes de otimizar, rode `EXPLAIN (ANALYZE)` e veja se aparece `Index Scan`. Em tabelas de demonstração o planejador pode preferir `Seq Scan` por causa do volume — isso não significa que o índice está errado.
 9. **RAG não é vetorial (ainda).** `ai_knowledge` entra no prompt por recência (20 últimos), não por similaridade. Ensinamentos antigos podem não ser usados. A memória do lead (`lead_memories`) é diferente: resumo rolante + fatos extraídos por LLM, também sem embeddings (ver 5.11.2).
 10. **Unicidade agora é garantida pelo banco.** `quick_replies` tem `@@unique([storeId, shortcut])`; a API ainda pré-checa para devolver mensagem amigável com o dono do atalho e converte violação `P2002` em **409**. Ao criar novas constraints únicas, cheque duplicatas antes e só então rode `prisma db push --accept-data-loss`.
 11. **`dev_logs` cresce para sempre.** Não há retenção; para relatórios, filtre por período. Futuro: apagar logs com mais de 90 dias.
-12. **`follow_up_campaigns` e `users.passwordHash` são preparação.** Não há scheduler nem autenticação ainda — não presuma que existem.
+12. **`follow_up_campaigns` e `users.passwordHash` são preparação.** A autenticação existe desde a Fase 17, mas é **por convite + Google** (sem senha local): `passwordHash` continua vazio. `follow_up_campaigns` segue sem scheduler.
 13. **`isLearned` agora é confiável no caminho novo.** 👍/✏️ no chat marca `messages.isLearned = true` junto com o `ai_learnings`. O botão legado "Ensinar IA com esta resposta" (que grava só em `ai_knowledge`) **continua sem marcar** — se for medir adoção, filtre pela origem `FEEDBACK`.
-14. **Multi-tenant sem auth.** `getDefaultStore()` resolve sempre a loja `malas-slz` (ou a primeira). Toda rota presume esse tenant — ao adicionar login, o `storeId` deve vir do usuário autenticado.
+14. **O tenant agora vem da sessão (Fase 17).** Rotas autenticadas usam `req.auth.store` (`getRequestStore`), e updates por `id` também filtram `storeId` — lead/conversa/produto de outra loja devolve **404**. `getDefaultStore()` ficou restrito a seeds/scripts; o webhook resolve a loja pela instância/lead. Nunca volte a usar "a primeira loja" em rota de API.
 15. **`$queryRaw` devolve `BigInt` e string.** `COUNT(*)` e `SUM(...)` chegam como `BigInt` (e quebram `JSON.stringify`); `numeric`/`ROUND(...)` chegam como string (ex.: `"2622"`). Converta com `Number(...)` ou trate no mapper.
 16. **`dedupeKey` é nullable, mas o app sempre preenche.** A unique é `(storeId, dedupeKey)`; no Postgres vários `NULL` convivem, então a garantia de dedupe só vale para linhas com hash. O serviço faz `findFirst` + `create/update` (não `upsert` composto) e trata `P2002` como corrida.
 17. **Arquivar ≠ excluir.** `DELETE /api/learnings/:id` **arquiva** (soft delete, mantém auditoria); `?hard=1` apaga de vez. Só itens `ACTIVE` entram no prompt — `PENDING` e `ARCHIVED` ficam de fora.
 18. **O playbook tem orçamento.** ~800 tokens e no máximo 40 itens no prompt (prioridade `CORRECTION → RULE → OBJECTION → CTA → FAQ → STYLE`). Uma loja com muitos itens pode ter um item ativo que "não aparece" na resposta: ele ficou fora do orçamento. `useCount`/`lastUsedAt` mostram o que realmente entrou.
 19. **A importação tem limites e passa por revisão.** Um lote aceita até **30 arquivos**, **3 MB de texto** e analisa no máximo **1.200 mensagens** (as primeiras; o excedente vira `messagesIgnored`). A extração usa IA (1 chamada por ~200 mensagens + consolidação) e leva ~20 s para 5 conversas; nada entra no prompt até `apply` (candidatos `PENDING`).
 20. **Feedback só em resposta da IA.** `POST /api/learnings/feedback` valida `messages.sender = 'AI'` e o `storeId` da conversa; mensagem de cliente/atendente ou de outra loja devolve 400/404. O 👎 exige `correctedText`; sem ele, 400.
+21. **A sessão não é revogável por token.** O JWT dura 7 dias e não há `sessionVersion`: desativar o usuário bloqueia na hora (o banco é relido a cada request), mas deslogar em outro dispositivo não invalida o token antigo. Aceitável no piloto; resolver na Onda 3.
+22. **`users.googleId` é nullable e unique.** Vários `NULL` convivem, então usuários convidados que nunca logaram não colidem. O login grava o `sub` do Google; se a mesma conta Google já estiver vinculada a outro usuário, o `P2002` vira **409**.
+23. **`active` é checado em dois momentos.** O login recusa (403 `USER_INACTIVE`) e o middleware também — para não depender do token recém-emitido. Para convidar, crie/ative a linha em `users` (`npm run seed:auth` ou `INVITE_EMAILS`).
 
 ---
 
@@ -797,8 +804,9 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 
 | Item | Situação |
 |---|---|
-| `users.passwordHash` | Sem login/autenticação |
-| `users.role` | Sem controle de permissão por perfil |
+| `users.passwordHash` | Sem senha local (login é por convite + Google) |
+| `users.role` | **Usado desde a Fase 17** (`requireRole` no backend e UI por papel) |
+| `users.googleId` / `avatarUrl` / `lastLoginAt` | **Usados desde a Fase 17** (primeiro login com Google) |
 | `messages.mediaUrl` | Sem upload/render de mídia |
 | `messages.delivered` | Sem confirmação real de entrega |
 | `messages.isLearned` | Usado pelo feedback novo (👍/✏️); o botão legado de ensinar ainda não marca |
@@ -810,12 +818,12 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 
 ---
 
-## 11. Snapshot do banco (2026-12-01)
+## 11. Snapshot do banco (2026-12-02)
 
 | Tabela | Registros |
 |---|---:|
 | `stores` | 1 |
-| `users` | 2 |
+| `users` | 3 (1 ADMIN Google ativo + 2 convites antigos inativos) |
 | `products` | 6 |
 | `leads` | 6 |
 | `conversations` | 6 |
@@ -828,7 +836,7 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 | `knowledge_imports` | 0 |
 | `quick_replies` | 5 |
 | `follow_up_campaigns` | 1 |
-| `dev_logs` | ~5.180 (acumulado da Onda 1 + validações) |
+| `dev_logs` | ~5.700 (acumulado da Onda 1 + validações) |
 
 > Contagens de um banco de demonstração com a conversa de teste da Onda 1; não são valores esperados em produção.
 
@@ -851,5 +859,8 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 | **DevLog** | Evento técnico registrado para auditoria e billing (`dev_logs`). |
 | **Soft delete** | Desativar com `active = false` em vez de apagar. |
 | **Cuid** | Formato de ID gerado pelo Prisma (string ordenável). |
+| **Convite** | Linha em `users` com o e-mail e `active = true`; é o que permite o login Google. |
+| **Sessão** | JWT HS256 (`jose`) no cookie `httpOnly` `crm_session`, 7 dias; carrega só o `userId`. |
+| **GIS** | Google Identity Services: o frontend recebe um ID token e o backend valida com `google-auth-library`. |
 
 

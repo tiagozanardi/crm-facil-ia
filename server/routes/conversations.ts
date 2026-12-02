@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { MessageSender, MessageStatus } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
 import {
   formatMessage,
   formatPausedUntil,
@@ -63,9 +63,9 @@ function formatConversation(conversation: ConversationWithMessages) {
 }
 
 // GET /api/conversations - Lista todas as conversas da loja com o histórico
-conversationsRouter.get('/', async (_req, res) => {
+conversationsRouter.get('/', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
 
     // Pausas de 24h vencidas devolvem o atendimento para a IA automaticamente.
     await resumeExpiredPauses(store.id);
@@ -76,7 +76,7 @@ conversationsRouter.get('/', async (_req, res) => {
       select: { id: true },
     });
     for (const lead of leadsWithoutConversation) {
-      await ensureConversationForLead(lead.id);
+      await ensureConversationForLead(store.id, lead.id);
     }
 
     const conversations = await prisma.conversation.findMany({
@@ -95,9 +95,10 @@ conversationsRouter.get('/', async (_req, res) => {
 // GET /api/conversations/:leadId - Conversa de um lead específico
 conversationsRouter.get('/:leadId', async (req, res) => {
   try {
-    const conversation = await ensureConversationForLead(req.params.leadId);
-    const withMessages = await prisma.conversation.findUnique({
-      where: { id: conversation.id },
+    const store = getRequestStore(req);
+    const conversation = await ensureConversationForLead(store.id, req.params.leadId);
+    const withMessages = await prisma.conversation.findFirst({
+      where: { id: conversation.id, storeId: store.id },
       include: { messages: { orderBy: { createdAt: 'asc' } } },
     });
 
@@ -120,6 +121,7 @@ conversationsRouter.get('/:leadId', async (req, res) => {
 // pelo WhatsApp. A `Message` nasce PENDING e vira SENT (+ externalId) ou FAILED (+ error).
 conversationsRouter.post('/:leadId/messages', async (req, res) => {
   try {
+    const store = getRequestStore(req);
     const { leadId } = req.params;
     const { text, sender = 'agent' } = req.body ?? {};
 
@@ -127,14 +129,14 @@ conversationsRouter.post('/:leadId/messages', async (req, res) => {
       return res.status(400).json({ error: 'Campo "text" é obrigatório.' });
     }
 
-    const conversation = await ensureConversationForLead(leadId);
+    const conversation = await ensureConversationForLead(store.id, leadId);
     const prismaSender = toPrismaSender(sender);
     const cleanText = text.trim();
     const now = new Date();
 
     const [lead, instance] = await Promise.all([
-      prisma.lead.findUnique({ where: { id: leadId }, select: { phoneE164: true } }),
-      prisma.whatsAppInstance.findUnique({ where: { storeId: conversation.storeId } }),
+      prisma.lead.findFirst({ where: { id: leadId, storeId: store.id }, select: { phoneE164: true } }),
+      prisma.whatsAppInstance.findUnique({ where: { storeId: store.id } }),
     ]);
 
     // Mensagem de cliente é registro interno (o cliente não fala pelo CRM): nunca envia.
@@ -153,18 +155,18 @@ conversationsRouter.post('/:leadId/messages', async (req, res) => {
     });
 
     await prisma.conversation.update({
-      where: { id: conversation.id },
+      where: { id: conversation.id, storeId: store.id },
       data: { lastMessage: cleanText, lastMessageAt: now },
     });
 
     if (prismaSender === MessageSender.CLIENT) {
       await prisma.lead.update({
-        where: { id: leadId },
+        where: { id: leadId, storeId: store.id },
         data: { lastInteraction: now, unreadCount: { increment: 1 } },
       });
     } else {
       await prisma.lead.update({
-        where: { id: leadId },
+        where: { id: leadId, storeId: store.id },
         data: { lastInteraction: now },
       });
     }
@@ -172,8 +174,7 @@ conversationsRouter.post('/:leadId/messages', async (req, res) => {
     // Regra de ouro do produto: humano respondeu → IA pausa automaticamente.
     let aiPaused = false;
     if (prismaSender === MessageSender.AGENT) {
-      const store = await getDefaultStore();
-      await pauseAIForLead(leadId, store.interventionPauseHours);
+      await pauseAIForLead(store.id, leadId, store.interventionPauseHours);
       aiPaused = true;
 
       // Registro técnico para a Área Dev (intervenção humana detectada).
@@ -194,7 +195,7 @@ conversationsRouter.post('/:leadId/messages', async (req, res) => {
     let delivery: OutboundDelivery | undefined;
     if (willTrySend) {
       delivery = await deliverOutboundMessage({
-        storeId: conversation.storeId,
+        storeId: store.id,
         instance,
         messageId: created.id,
         phoneE164: lead?.phoneE164 ?? null,
@@ -228,12 +229,13 @@ conversationsRouter.post('/:leadId/messages', async (req, res) => {
 //                { persist: false } — só devolve o texto (sugestão), sem gravar.
 conversationsRouter.post('/:leadId/ai-reply', async (req, res) => {
   try {
+    const store = getRequestStore(req);
     const { leadId } = req.params;
     const { message: overrideMessage, persist = true } = req.body ?? {};
 
     assertApiKeyConfigured();
 
-    const conversation = await ensureConversationForLead(leadId);
+    const conversation = await ensureConversationForLead(store.id, leadId);
     const recentMessages = await prisma.message.findMany({
       where: { conversationId: conversation.id },
       orderBy: { createdAt: 'desc' },
@@ -270,7 +272,7 @@ conversationsRouter.post('/:leadId/ai-reply', async (req, res) => {
     }));
 
     const result = await generateAIReply({
-      storeId: conversation.storeId,
+      storeId: store.id,
       userMessage,
       history,
       source: 'Chat do lead',
@@ -296,8 +298,8 @@ conversationsRouter.post('/:leadId/ai-reply', async (req, res) => {
 
     // S4: a resposta da IA também é enviada pelo WhatsApp quando o envio está ligado.
     const [lead, instance] = await Promise.all([
-      prisma.lead.findUnique({ where: { id: leadId }, select: { phoneE164: true } }),
-      prisma.whatsAppInstance.findUnique({ where: { storeId: conversation.storeId } }),
+      prisma.lead.findFirst({ where: { id: leadId, storeId: store.id }, select: { phoneE164: true } }),
+      prisma.whatsAppInstance.findUnique({ where: { storeId: store.id } }),
     ]);
     const willTrySend = isEvolutionEnabled() && Boolean(lead?.phoneE164);
 
@@ -314,18 +316,18 @@ conversationsRouter.post('/:leadId/ai-reply', async (req, res) => {
     });
 
     await prisma.conversation.update({
-      where: { id: conversation.id },
+      where: { id: conversation.id, storeId: store.id },
       data: { lastMessage: result.response, lastMessageAt: now },
     });
     await prisma.lead.update({
-      where: { id: leadId },
+      where: { id: leadId, storeId: store.id },
       data: { lastInteraction: now },
     });
 
     let delivery: OutboundDelivery | undefined;
     if (willTrySend) {
       delivery = await deliverOutboundMessage({
-        storeId: conversation.storeId,
+        storeId: store.id,
         instance,
         messageId: created.id,
         phoneE164: lead?.phoneE164 ?? null,

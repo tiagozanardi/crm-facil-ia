@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import type { Response } from 'express';
-import type { AILearning, KnowledgeImport } from '@prisma/client';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { Role, type AILearning, type KnowledgeImport } from '@prisma/client';
+import { getRequestStore } from '../helpers/tenant.js';
+import { requireRole } from '../auth/middleware.js';
 import { APP_TIME_ZONE } from '../helpers/mappers.js';
 import { assertApiKeyConfigured, MissingApiKeyError } from '../services/ai.js';
 import {
@@ -118,7 +119,7 @@ function handleError(
 // GET /api/learnings?status=active&kind=rule - Lista o playbook da loja
 learningsRouter.get('/', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const rows = await listLearnings(store.id, {
       status: req.query.status,
       kind: req.query.kind,
@@ -129,10 +130,10 @@ learningsRouter.get('/', async (req, res) => {
   }
 });
 
-// POST /api/learnings - Cria um aprendizado manual (entra ACTIVE na hora)
-learningsRouter.post('/', async (req, res) => {
+// POST /api/learnings - Cria um aprendizado manual (entra ACTIVE na hora) (ADMIN)
+learningsRouter.post('/', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const { kind, title, content, example } = req.body ?? {};
     const row = await createManualLearning(store.id, { kind, title, content, example });
     res.status(201).json(formatLearning(row));
@@ -144,7 +145,7 @@ learningsRouter.post('/', async (req, res) => {
 // POST /api/learnings/feedback - 👍/✏️ em uma resposta da IA no chat
 learningsRouter.post('/feedback', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const { messageId, leadId, rating, correctedText, rule, note } = req.body ?? {};
 
     if (!messageId || typeof messageId !== 'string') {
@@ -174,10 +175,10 @@ learningsRouter.post('/feedback', async (req, res) => {
   }
 });
 
-// POST /api/learnings/import/parse - Analisa N conversas e devolve autores/contagens (sem IA)
-learningsRouter.post('/import/parse', async (req, res) => {
+// POST /api/learnings/import/parse - Analisa N conversas e devolve autores/contagens (sem IA) (ADMIN)
+learningsRouter.post('/import/parse', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const { files, ownerNames } = req.body ?? {};
 
     const preview = previewImport(files, {
@@ -191,10 +192,10 @@ learningsRouter.post('/import/parse', async (req, res) => {
   }
 });
 
-// POST /api/learnings/import - Importa N conversas e extrai padrões (candidatos PENDING)
-learningsRouter.post('/import', async (req, res) => {
+// POST /api/learnings/import - Importa N conversas e extrai padrões (candidatos PENDING) (ADMIN)
+learningsRouter.post('/import', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const { files, ownerNames } = req.body ?? {};
 
     assertApiKeyConfigured();
@@ -226,7 +227,7 @@ learningsRouter.post('/import', async (req, res) => {
 // GET /api/learnings/import/:id - Detalhe do lote + candidatos pendentes
 learningsRouter.get('/import/:id', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const result = await getLearningImport(store.id, req.params.id);
 
     res.json({
@@ -238,10 +239,10 @@ learningsRouter.get('/import/:id', async (req, res) => {
   }
 });
 
-// POST /api/learnings/import/:id/apply - Aprova/arquiva os candidatos e marca o lote
-learningsRouter.post('/import/:id/apply', async (req, res) => {
+// POST /api/learnings/import/:id/apply - Aprova/arquiva os candidatos e marca o lote (ADMIN)
+learningsRouter.post('/import/:id/apply', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const { approvedIds, edited } = req.body ?? {};
 
     if (!Array.isArray(approvedIds)) {
@@ -250,7 +251,7 @@ learningsRouter.post('/import/:id/apply', async (req, res) => {
 
     const result = await applyLearningImport({
       storeId: store.id,
-      importId: req.params.id,
+      importId: String(req.params.id),
       approvedIds: approvedIds.filter((id): id is string => typeof id === 'string'),
       edited:
         edited && typeof edited === 'object'
@@ -268,12 +269,12 @@ learningsRouter.post('/import/:id/apply', async (req, res) => {
   }
 });
 
-// PATCH /api/learnings/:id - Edita texto ou muda o status (ativar/arquivar)
-learningsRouter.patch('/:id', async (req, res) => {
+// PATCH /api/learnings/:id - Edita texto ou muda o status (ativar/arquivar) (ADMIN)
+learningsRouter.patch('/:id', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const { kind, title, content, example, status } = req.body ?? {};
-    const row = await updateLearning(store.id, req.params.id, {
+    const row = await updateLearning(store.id, String(req.params.id), {
       kind,
       title,
       content,
@@ -286,18 +287,18 @@ learningsRouter.patch('/:id', async (req, res) => {
   }
 });
 
-// DELETE /api/learnings/:id - Arquiva por padrão (mantém auditoria); ?hard=1 remove de vez.
-learningsRouter.delete('/:id', async (req, res) => {
+// DELETE /api/learnings/:id - Arquiva por padrão (mantém auditoria); ?hard=1 remove de vez. (ADMIN)
+learningsRouter.delete('/:id', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const hard = String(req.query.hard ?? '') === '1' || req.query.hard === 'true';
 
     if (hard) {
-      await deleteLearning(store.id, req.params.id);
+      await deleteLearning(store.id, String(req.params.id));
       return res.json({ success: true, id: req.params.id, deleted: true });
     }
 
-    const row = await archiveLearning(store.id, req.params.id);
+    const row = await archiveLearning(store.id, String(req.params.id));
     return res.json({ success: true, learning: formatLearning(row) });
   } catch (error: any) {
     handleError(res, error, 'Falha ao remover o aprendizado');

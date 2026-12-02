@@ -1,6 +1,8 @@
 import { Router } from 'express';
+import { Role } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
+import { requireRole } from '../auth/middleware.js';
 
 export const quickRepliesRouter = Router();
 
@@ -36,9 +38,9 @@ function normalizeShortcut(shortcut: string): string {
 }
 
 // GET /api/quick-replies - Lista as respostas rápidas da loja
-quickRepliesRouter.get('/', async (_req, res) => {
+quickRepliesRouter.get('/', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const replies = await prisma.quickReply.findMany({
       where: { storeId: store.id },
       orderBy: { createdAt: 'asc' },
@@ -51,10 +53,10 @@ quickRepliesRouter.get('/', async (_req, res) => {
   }
 });
 
-// POST /api/quick-replies - Cadastra uma resposta rápida
-quickRepliesRouter.post('/', async (req, res) => {
+// POST /api/quick-replies - Cadastra uma resposta rápida (ADMIN)
+quickRepliesRouter.post('/', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const { title, shortcut, content, category } = req.body ?? {};
 
     if (!title || typeof title !== 'string' || title.trim() === '') {
@@ -119,10 +121,13 @@ quickRepliesRouter.post('/', async (req, res) => {
   }
 });
 
-// DELETE /api/quick-replies/:id - Remove uma resposta rápida
-quickRepliesRouter.delete('/:id', async (req, res) => {
+// DELETE /api/quick-replies/:id - Remove uma resposta rápida (ADMIN)
+quickRepliesRouter.delete('/:id', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    await prisma.quickReply.delete({ where: { id: req.params.id } });
+    const store = getRequestStore(req);
+    await prisma.quickReply.delete({
+      where: { id: String(req.params.id), storeId: store.id },
+    });
     res.json({ success: true, id: req.params.id });
   } catch (error: any) {
     if (error?.code === 'P2025') {

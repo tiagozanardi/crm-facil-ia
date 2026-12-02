@@ -18,9 +18,10 @@
 
 import { Router } from 'express';
 import type { Response } from 'express';
-import { WhatsAppStatus, type Store, type WhatsAppInstance } from '@prisma/client';
+import { Role, WhatsAppStatus, type Store, type WhatsAppInstance } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
+import { requireRole } from '../auth/middleware.js';
 import {
   EvolutionError,
   connect,
@@ -184,7 +185,7 @@ async function syncWithEvolution(row: WhatsAppInstance, storeId: string): Promis
 
   if (!summary) {
     return prisma.whatsAppInstance.update({
-      where: { id: row.id },
+      where: { id: row.id, storeId },
       data: { status: WhatsAppStatus.DISCONNECTED, qrCodeBase64: null, qrUpdatedAt: null },
     });
   }
@@ -193,7 +194,7 @@ async function syncWithEvolution(row: WhatsAppInstance, storeId: string): Promis
   const phoneNumber = parseOwnerJid(summary.ownerJid);
 
   return prisma.whatsAppInstance.update({
-    where: { id: row.id },
+    where: { id: row.id, storeId },
     data: {
       status,
       ...(status === WhatsAppStatus.CONNECTED && phoneNumber ? { phoneNumber } : {}),
@@ -208,7 +209,7 @@ async function syncWithEvolution(row: WhatsAppInstance, storeId: string): Promis
 
 whatsappRouter.get('/instance', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const row = await prisma.whatsAppInstance.findUnique({ where: { storeId: store.id } });
 
     if (!row) return res.json(serialize(null, store));
@@ -237,9 +238,9 @@ whatsappRouter.get('/instance', async (req, res) => {
 // POST /api/whatsapp/instance — cria (idempotente) + webhook
 // ------------------------------------------------------------
 
-whatsappRouter.post('/instance', async (req, res) => {
+whatsappRouter.post('/instance', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const instanceName = instanceNameFor(store);
     const existing = await prisma.whatsAppInstance.findUnique({ where: { storeId: store.id } });
 
@@ -321,9 +322,9 @@ function emptySummary(instanceName: string) {
 // POST /api/whatsapp/instance/connect — QR novo
 // ------------------------------------------------------------
 
-whatsappRouter.post('/instance/connect', async (req, res) => {
+whatsappRouter.post('/instance/connect', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const row = await prisma.whatsAppInstance.findUnique({ where: { storeId: store.id } });
 
     if (!row) {
@@ -357,7 +358,7 @@ whatsappRouter.post('/instance/connect', async (req, res) => {
     }
 
     const updated = await prisma.whatsAppInstance.update({
-      where: { id: row.id },
+      where: { id: row.id, storeId: store.id },
       data: {
         status: WhatsAppStatus.CONNECTING,
         qrCodeBase64: qr.base64,
@@ -380,9 +381,9 @@ whatsappRouter.post('/instance/connect', async (req, res) => {
 // POST /api/whatsapp/instance/logout
 // ------------------------------------------------------------
 
-whatsappRouter.post('/instance/logout', async (_req, res) => {
+whatsappRouter.post('/instance/logout', requireRole(Role.ADMIN), async (_req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(_req);
     const row = await prisma.whatsAppInstance.findUnique({ where: { storeId: store.id } });
 
     if (!row) {
@@ -400,7 +401,7 @@ whatsappRouter.post('/instance/logout', async (_req, res) => {
     }
 
     const updated = await prisma.whatsAppInstance.update({
-      where: { id: row.id },
+      where: { id: row.id, storeId: store.id },
       data: {
         status: WhatsAppStatus.DISCONNECTED,
         qrCodeBase64: null,
@@ -420,9 +421,9 @@ whatsappRouter.post('/instance/logout', async (_req, res) => {
 // POST /api/whatsapp/instance/restart
 // ------------------------------------------------------------
 
-whatsappRouter.post('/instance/restart', async (_req, res) => {
+whatsappRouter.post('/instance/restart', requireRole(Role.ADMIN), async (_req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(_req);
     const row = await prisma.whatsAppInstance.findUnique({ where: { storeId: store.id } });
 
     if (!row) {
@@ -435,7 +436,7 @@ whatsappRouter.post('/instance/restart', async (_req, res) => {
     await restart(row.instanceName, { storeId: store.id, source: LOG_SOURCE });
 
     const updated = await prisma.whatsAppInstance.update({
-      where: { id: row.id },
+      where: { id: row.id, storeId: store.id },
       data: { status: WhatsAppStatus.CONNECTING, qrCodeBase64: null, qrUpdatedAt: null, lastSeenAt: new Date() },
     });
 

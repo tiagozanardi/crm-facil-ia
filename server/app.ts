@@ -1,6 +1,9 @@
 import express from 'express';
 import cors from 'cors';
+import { createCorsOptions, requireAllowedOrigin } from './auth/origin.js';
+import { requireAuth } from './auth/middleware.js';
 import { healthRouter } from './routes/health.js';
+import { authRouter } from './routes/auth.js';
 import { productsRouter } from './routes/products.js';
 import { storeRouter } from './routes/store.js';
 import { aiRouter } from './routes/ai.js';
@@ -18,11 +21,26 @@ import { webhooksRouter } from './routes/webhooks.js';
 export const app = express();
 
 // Middlewares
-app.use(cors({ origin: true, credentials: true }));
+// CORS fechado (lista de origens) com cookies: nunca `origin: true` (Fase 17).
+app.use(cors(createCorsOptions()));
 app.use(express.json({ limit: '10mb' }));
 
-// Rotas da API
+// CSRF: escritas de origem desconhecida são recusadas antes de qualquer rota (inclusive /auth).
+// Requisições sem `Origin` (Evolution, curl, testes) seguem; o cookie é `SameSite=Lax`.
+app.use('/api', requireAllowedOrigin);
+
+// ------------------------------------------------------------
+// Rotas públicas: health, auth e o webhook da Evolution (segredo próprio)
+// ------------------------------------------------------------
 app.use('/api/health', healthRouter);
+app.use('/api/auth', authRouter);
+app.use('/api/webhooks', webhooksRouter);
+
+// ------------------------------------------------------------
+// Daqui para baixo TUDO exige sessão (Fase 17).
+// ------------------------------------------------------------
+app.use('/api', requireAuth);
+
 app.use('/api/products', productsRouter);
 app.use('/api/store', storeRouter);
 app.use('/api/ai', aiRouter);
@@ -35,7 +53,6 @@ app.use('/api/quick-replies', quickRepliesRouter);
 app.use('/api/dev-logs', devLogsRouter);
 app.use('/api/whatsapp', whatsappRouter);
 app.use('/api/test-mode', testModeRouter);
-app.use('/api/webhooks', webhooksRouter);
 
 // Fallback para rota não encontrada
 app.use((_req, res) => {

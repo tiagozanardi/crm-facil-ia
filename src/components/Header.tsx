@@ -1,34 +1,50 @@
 import React from 'react';
 import { useCRM } from '../context/CRMContext';
-import { 
-  Bell, 
-  Terminal, 
-  Zap, 
-  Search, 
-  Menu, 
-  ShieldCheck, 
+import { useAuth } from '../auth/AuthContext';
+import {
+  Bell,
+  Terminal,
+  Zap,
+  Search,
+  Menu,
+  ShieldCheck,
   ChevronDown,
   Sparkles,
   Smartphone,
-  FlaskConical
+  FlaskConical,
+  LogOut,
 } from 'lucide-react';
 
 interface HeaderProps {
   onOpenMobileMenu: () => void;
 }
 
+const ROLE_LABEL: Record<string, string> = {
+  ADMIN: 'Administrador',
+  SELLER: 'Vendedor',
+  DEV: 'Desenvolvedor',
+};
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
-  const { 
-    storeSettings, 
-    devMode, 
-    setDevMode, 
-    setCurrentView, 
-    leads, 
+  const {
+    storeSettings,
+    devMode,
+    setDevMode,
+    setCurrentView,
+    leads,
     notification,
     whatsapp,
     whatsappLoading,
     testMode
   } = useCRM();
+  const { user, logout, canAdmin, canDev } = useAuth();
 
   const urgentCount = leads.filter(l => l.urgent).length;
 
@@ -73,6 +89,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
             title: 'WhatsApp desconectado — abrir Conexão WhatsApp',
           };
 
+  const openSettings = () => {
+    if (canAdmin) setCurrentView('settings');
+  };
+
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-gray-100 shadow-xs">
       {/* Toast Notification */}
@@ -84,10 +104,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
-          
+
           {/* Lado Esquerdo: Botão Menu Mobile + Identidade da Loja */}
           <div className="flex items-center gap-3">
-            <button 
+            <button
               onClick={onOpenMobileMenu}
               className="md:hidden p-2 rounded-lg text-gray-600 hover:text-gray-900 hover:bg-gray-100 focus:outline-none"
               aria-label="Abrir menu"
@@ -98,9 +118,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
             {/* Logo da Loja */}
             <div className="flex items-center gap-3 cursor-pointer" onClick={() => setCurrentView('dashboard')}>
               <div className="w-10 h-10 rounded-full border border-gray-200 overflow-hidden shadow-xs bg-white flex items-center justify-center shrink-0">
-                <img 
-                  src={storeSettings.logoUrl} 
-                  alt={storeSettings.name} 
+                <img
+                  src={storeSettings.logoUrl}
+                  alt={storeSettings.name}
                   className="w-full h-full object-cover"
                   onError={(e) => {
                     // Fallback visual elegante caso a imagem ainda não carregue
@@ -122,7 +142,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
                     type="button"
                     onClick={(event) => {
                       event.stopPropagation();
-                      setCurrentView('settings');
+                      openSettings();
                     }}
                     className="group/status inline-flex items-center gap-1.5 whitespace-nowrap"
                     title={whatsappBadge.title}
@@ -144,10 +164,12 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
                         type="button"
                         onClick={(event) => {
                           event.stopPropagation();
-                          setCurrentView('settings');
+                          openSettings();
                         }}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold hover:bg-amber-100 transition-colors"
-                        title={`Modo teste ativo: a IA só responde a ${testMode.numbers.length} número(s). Abrir Configurações.`}
+                        title={`Modo teste ativo: a IA só responde a ${testMode.numbers.length} número(s).${
+                          canAdmin ? ' Abrir Configurações.' : ''
+                        }`}
                       >
                         <FlaskConical className="w-3 h-3" />
                         <span className="hidden sm:inline">Modo teste</span>
@@ -179,7 +201,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
 
             {/* Badge de Leads Urgentes */}
             {urgentCount > 0 && (
-              <button 
+              <button
                 onClick={() => setCurrentView('dashboard')}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition-colors"
                 title={`${urgentCount} leads precisam de atenção imediata`}
@@ -195,35 +217,63 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
               <span>IP: <strong className="text-gray-700">192.168.101.3:3000</strong></span>
             </div>
 
-            {/* Modo Desenvolvedor / Admin Técnico (Discreto) */}
-            <button
-              onClick={() => {
-                setDevMode(!devMode);
-                if (!devMode) {
-                  setCurrentView('dev_admin');
-                }
-              }}
-              className={`p-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
-                devMode 
-                  ? 'bg-purple-100 text-purple-700 border border-purple-300 shadow-xs' 
-                  : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'
-              }`}
-              title="Acesso Admin do Desenvolvedor (Logs e Diagnóstico de IA)"
-            >
-              <Terminal className="w-4 h-4" />
-              <span className="hidden md:inline">{devMode ? 'Dev Ativo' : 'Dev'}</span>
-            </button>
+            {/* Modo Desenvolvedor / Admin Técnico — apenas ADMIN/DEV (Fase 17) */}
+            {canDev && (
+              <button
+                onClick={() => {
+                  setDevMode(!devMode);
+                  if (!devMode) {
+                    setCurrentView('dev_admin');
+                  }
+                }}
+                className={`p-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
+                  devMode
+                    ? 'bg-purple-100 text-purple-700 border border-purple-300 shadow-xs'
+                    : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'
+                }`}
+                title="Área Dev (Logs e Diagnóstico de IA)"
+              >
+                <Terminal className="w-4 h-4" />
+                <span className="hidden md:inline">{devMode ? 'Dev Ativo' : 'Dev'}</span>
+              </button>
+            )}
 
-            {/* Usuário logado */}
-            <div className="flex items-center gap-2 pl-2 border-l border-gray-200">
-              <div className="w-8 h-8 rounded-full bg-brand-50 border border-brand-200 flex items-center justify-center text-xs font-bold text-brand-600">
-                TZ
+            {/* Usuário logado (Google) + sair */}
+            {user && (
+              <div className="flex items-center gap-2 pl-2 border-l border-gray-200">
+                <div className="w-8 h-8 rounded-full bg-brand-50 border border-brand-200 overflow-hidden flex items-center justify-center text-xs font-bold text-brand-600 shrink-0">
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.name}
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                      onError={(event) => {
+                        (event.currentTarget as HTMLElement).style.display = 'none';
+                      }}
+                    />
+                  ) : (
+                    initials(user.name)
+                  )}
+                </div>
+                <div className="hidden xl:block text-left">
+                  <div className="text-xs font-semibold text-gray-800 leading-tight">{user.name}</div>
+                  <div className="flex items-center gap-1 text-[10px] text-gray-500">
+                    {canAdmin && <ShieldCheck className="w-3 h-3 text-emerald-600" />}
+                    {ROLE_LABEL[user.role] ?? user.role}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  className="p-2 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                  title="Sair da conta"
+                  aria-label="Sair da conta"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
               </div>
-              <div className="hidden xl:block text-left">
-                <div className="text-xs font-semibold text-gray-800">Tiago Zanardi</div>
-                <div className="text-[10px] text-gray-500">Lojista Admin</div>
-              </div>
-            </div>
+            )}
 
           </div>
 

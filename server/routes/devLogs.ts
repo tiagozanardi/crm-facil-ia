@@ -1,11 +1,15 @@
 import { Router } from 'express';
-import { LogLevel, ServiceName } from '@prisma/client';
+import { LogLevel, Role, ServiceName } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
+import { requireRole } from '../auth/middleware.js';
 import { APP_TIME_ZONE } from '../helpers/mappers.js';
 import { assertApiKeyConfigured, generateDevDiagnosis, MissingApiKeyError } from '../services/ai.js';
 
 export const devLogsRouter = Router();
+
+// Área Dev: somente ADMIN e DEV (Fase 17). O backend nega; a UI só esconde.
+devLogsRouter.use(requireRole(Role.ADMIN, Role.DEV));
 
 // ------------------------------------------------------------
 // Mapeamento entre os enums do Prisma e os valores do frontend
@@ -88,7 +92,7 @@ function formatDevLog(log: {
 // Query params opcionais: level, service, search, limit
 devLogsRouter.get('/', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
 
     const levelParam = typeof req.query.level === 'string' ? req.query.level : '';
     const serviceParam = typeof req.query.service === 'string' ? req.query.service : '';
@@ -177,7 +181,9 @@ devLogsRouter.post('/:id/diagnose', async (req, res) => {
   try {
     assertApiKeyConfigured();
 
-    const log = await prisma.devLog.findUnique({ where: { id: req.params.id } });
+    const log = await prisma.devLog.findFirst({
+      where: { id: req.params.id, storeId: getRequestStore(req).id },
+    });
     if (!log) {
       return res.status(404).json({ error: 'Log não encontrado.' });
     }

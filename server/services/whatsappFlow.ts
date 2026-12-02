@@ -379,7 +379,7 @@ export async function maybeAutoReplyToTestNumber(
     const stillPaused = lead.pausedUntil ? lead.pausedUntil.getTime() > Date.now() : true;
     if (stillPaused) return skipped('ai-paused');
     // Pausa vencida: devolve para a IA (mesma regra da tela de conversas) e segue.
-    await resumeAIForLead(input.leadId);
+    await resumeAIForLead(input.storeId, input.leadId);
   }
 
   // 3) Só envia com a instância conectada. Checagem barata no banco; a definitiva é ao vivo.

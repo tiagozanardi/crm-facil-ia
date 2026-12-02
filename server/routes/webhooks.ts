@@ -577,7 +577,7 @@ async function recordAgentMessage(input: ClientMessageInput): Promise<AgentMessa
   // Contato desconhecido: não criamos lead a partir de uma mensagem de saída (evita poluir o funil).
   if (!lead) return { status: 'ignored', reason: 'fromme-unknown-contact' };
 
-  const conversation = await ensureConversationForLead(lead.id);
+  const conversation = await ensureConversationForLead(input.storeId, lead.id);
 
   const echo = await tryAdoptOutboundEcho({
     conversationId: conversation.id,
@@ -616,7 +616,7 @@ async function recordAgentMessage(input: ClientMessageInput): Promise<AgentMessa
   const hours = store?.interventionPauseHours ?? DEFAULT_PAUSE_HOURS;
 
   try {
-    await pauseAIForLead(lead.id, hours);
+    await pauseAIForLead(input.storeId, lead.id, hours);
 
     // Espelha o log que o chat já grava quando um atendente responde pelo CRM.
     await prisma.devLog.create({

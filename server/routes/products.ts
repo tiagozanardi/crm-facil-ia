@@ -1,7 +1,8 @@
 import { Router } from 'express';
-import { ProductCategory } from '@prisma/client';
+import { ProductCategory, Role } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
+import { requireRole } from '../auth/middleware.js';
 
 export const productsRouter = Router();
 
@@ -31,10 +32,10 @@ function formatProduct(product: any) {
   };
 }
 
-// GET /api/products - Lista todos os produtos da loja
+// GET /api/products - Lista todos os produtos da loja (todos os papéis)
 productsRouter.get('/', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const products = await prisma.product.findMany({
       where: {
         storeId: store.id,
@@ -50,10 +51,10 @@ productsRouter.get('/', async (req, res) => {
   }
 });
 
-// POST /api/products - Cadastra novo produto
-productsRouter.post('/', async (req, res) => {
+// POST /api/products - Cadastra novo produto (ADMIN)
+productsRouter.post('/', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const {
       name,
       sku,
@@ -97,10 +98,11 @@ productsRouter.post('/', async (req, res) => {
   }
 });
 
-// PUT /api/products/:id - Atualiza produto existente
-productsRouter.put('/:id', async (req, res) => {
+// PUT /api/products/:id - Atualiza produto existente (ADMIN)
+productsRouter.put('/:id', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const { id } = req.params;
+    const store = getRequestStore(req);
+    const id = String(req.params.id);
     const {
       name,
       sku,
@@ -131,29 +133,33 @@ productsRouter.put('/:id', async (req, res) => {
     if (active !== undefined) dataToUpdate.active = Boolean(active);
 
     const updated = await prisma.product.update({
-      where: { id },
+      where: { id, storeId: store.id },
       data: dataToUpdate,
     });
 
     res.json(formatProduct(updated));
   } catch (error: any) {
+    if (error?.code === 'P2025') {
+      return res.status(404).json({ error: 'Produto não encontrado.' });
+    }
     console.error('Erro ao atualizar produto:', error);
     res.status(500).json({ error: error?.message || 'Falha ao atualizar produto' });
   }
 });
 
-// PATCH /api/products/:id/stock - Atualiza quantidade em estoque (+/- delta)
-productsRouter.patch('/:id/stock', async (req, res) => {
+// PATCH /api/products/:id/stock - Atualiza quantidade em estoque (+/- delta) (ADMIN)
+productsRouter.patch('/:id/stock', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const { id } = req.params;
+    const store = getRequestStore(req);
+    const id = String(req.params.id);
     const { delta } = req.body;
 
     if (delta === undefined || typeof delta !== 'number') {
       return res.status(400).json({ error: 'Delta numérico é obrigatório' });
     }
 
-    const current = await prisma.product.findUnique({
-      where: { id },
+    const current = await prisma.product.findFirst({
+      where: { id, storeId: store.id },
       select: { stock: true },
     });
 
@@ -164,7 +170,7 @@ productsRouter.patch('/:id/stock', async (req, res) => {
     const newStock = Math.max(0, current.stock + delta);
 
     const updated = await prisma.product.update({
-      where: { id },
+      where: { id, storeId: store.id },
       data: { stock: newStock },
     });
 
@@ -175,15 +181,19 @@ productsRouter.patch('/:id/stock', async (req, res) => {
   }
 });
 
-// DELETE /api/products/:id - Remove produto
-productsRouter.delete('/:id', async (req, res) => {
+// DELETE /api/products/:id - Remove produto (ADMIN)
+productsRouter.delete('/:id', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const { id } = req.params;
+    const store = getRequestStore(req);
+    const id = String(req.params.id);
     await prisma.product.delete({
-      where: { id },
+      where: { id, storeId: store.id },
     });
     res.json({ success: true, id });
   } catch (error: any) {
+    if (error?.code === 'P2025') {
+      return res.status(404).json({ error: 'Produto não encontrado.' });
+    }
     console.error('Erro ao excluir produto:', error);
     res.status(500).json({ error: error?.message || 'Falha ao excluir produto' });
   }

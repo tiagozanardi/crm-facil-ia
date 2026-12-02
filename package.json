@@ -9,12 +9,13 @@
     "postinstall": "prisma generate",
     "seed:leads": "tsx prisma/seed-leads.ts",
     "seed:quick-replies": "tsx prisma/seed-quick-replies.ts",
+    "seed:auth": "tsx prisma/seed-auth.ts",
     "backfill:phones": "tsx prisma/backfill-phone-e164.ts",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
   "prisma": {
-    "seed": "tsx prisma/seed.ts"
+    "seed": "tsx prisma/seed.ts && tsx prisma/seed-auth.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
@@ -24,6 +25,8 @@
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "google-auth-library": "^11.3.4",
+    "jose": "^6.2.19",
     "lucide-react": "^1.16.0",
     "openai": "^7.58.0",
     "react": "^19.0.0",

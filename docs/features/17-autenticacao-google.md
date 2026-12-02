@@ -1,7 +1,7 @@
 # Feature Handoff: Autenticação com Google (login e proteção da API)
-- **Data**: 2026-12-02
-- **Agente / Plataforma**: DeepSeek Harness (planejamento)
-- **Status**: 📝 **Planejado** — nenhum código de produção foi alterado; aguarda o **Google Client ID** e os e-mails autorizados
+- **Data**: 2026-12-02 (plano) · 2026-12-02 (implementação)
+- **Agente / Plataforma**: DeepSeek Harness
+- **Status**: 🟢 **Base implementada e validada** — sessão, middleware, proteção da API, tenant por sessão e papéis entregues; o **login real com o botão do Google** fica pendente apenas do **Google Client ID** (`GOOGLE_CLIENT_ID`/`VITE_GOOGLE_CLIENT_ID`). Detalhes da entrega na **seção 15**.
 
 ### 1. Objetivo da Feature
 Fechar a API e o painel para uso com **clientes reais**, com o menor atrito possível:
@@ -42,7 +42,7 @@ Fechar a API e o painel para uso com **clientes reais**, com o menor atrito poss
 1. **Google Cloud**: criar projeto → *OAuth consent screen* (External/**Testing**, adicionar os e-mails como test users) → *Credentials* → **OAuth client ID** → *Web application*.
    - **Authorized JavaScript origins**: `http://localhost:3000` e `https://crm-facil-ia.vercel.app` (sem barra no final).
    - Copiar o **Client ID** (formato `xxxx.apps.googleusercontent.com`).
-2. **E-mails Google autorizados** (ADMIN/SELLER). Hoje o banco tem `tiago@malasslz.com.br` e `mariana@malasslz.com.br`; se não forem contas Google reais, o novo chat deve **adicionar/atualizar** os Gmails (ex.: Gmail pessoal do dono como ADMIN, loja `malas-slz`).
+2. **E-mails Google autorizados** (ADMIN/SELLER). **Definido na entrega:** o ADMIN é `tiago.h.zanardi@gmail.com`. Os e-mails antigos `tiago@malasslz.com.br` e `mariana@malasslz.com.br` foram **desativados** (`active = false`) por não estarem confirmados como contas Google; os demais convites entram depois via `npm run seed:auth`/`INVITE_EMAILS` (ver seção 15).
 3. **Segredo de sessão**: gerar `AUTH_SESSION_SECRET` (32+ bytes aleatórios) para `.env` local e Vercel (Production). `VITE_GOOGLE_CLIENT_ID` também na Vercel (build-time) + **Redeploy**.
 4. Confirmar **invite-only** (recomendado) e a matriz de papéis da seção 6.
 
@@ -189,3 +189,147 @@ Backup lógico antes; migration aditiva (googleId/avatarUrl/lastLoginAt) + prism
 E2E com cookie assinado; tsc e build verdes; atualizar dicionário, HANDOFF e a feature 17; commit semântico + push.
 Não tocar na Onda 2/S6. Use permissão ampliada para Prisma/build/push.
 ```
+
+---
+
+### 15. Entrega da base (2026-12-02)
+
+#### 15.1 Resultado
+
+A API e o painel deixaram de ser abertos. Está tudo implementado e validado **sem depender do Google**:
+
+- Sessão JWT HS256 (`jose`) no cookie `httpOnly` `crm_session`, 7 dias, `SameSite=Lax`, `Secure` em produção.
+- Middleware `requireAuth` que recarrega usuário + loja do banco a cada request (desativar revoga na hora).
+- Login **por convite** (`users.email` ativo); e-mail fora da lista → 403 `NOT_INVITED`.
+- `/api/health`, `/api/auth/*` e `/api/webhooks/evolution` públicos; **todo o resto** exige sessão.
+- Fim do `getDefaultStore()` na API: todas as rotas usam `req.auth.store` e filtram `storeId` nos `where` por `id`.
+- Papéis `ADMIN`/`SELLER`/`DEV` no backend (`requireRole`) e na UI (menus, cards e ações).
+- Migration aditiva aplicada (`users.googleId/avatarUrl/lastLoginAt`), Prisma Client regenerado e seed de convites rodado.
+- Frontend com `AuthContext`, `LoginView` (GIS), gate no `App`, avatar/logout no Header e `api.ts` com `credentials: 'include'` + tratamento de 401/403.
+
+**O único passo que falta** é colar o **Google Client ID** (Web) nas variáveis e validar o botão real. Até lá a tela de login mostra o botão desabilitado com a mensagem "aguardando configuração do Client ID".
+
+#### 15.2 Arquivos criados ou modificados
+
+**Banco / scripts**
+- `prisma/schema.prisma`: `User.googleId @unique`, `avatarUrl`, `lastLoginAt`.
+- `prisma/migrations/20261202190000_auth_google/migration.sql` (**novo**): `ALTER TABLE users ADD COLUMN ...` + unique `users_googleId_key`.
+- `prisma/seed-auth.ts` (**novo**): seed idempotente de convites; garante o ADMIN `tiago.h.zanardi@gmail.com` na loja `malas-slz`, desativa os e-mails antigos não confirmados e aceita `INVITE_EMAILS`.
+- `package.json`: `jose` + `google-auth-library`; script `seed:auth`; `prisma.seed` agora roda `seed.ts && seed-auth.ts`.
+
+**Backend**
+- `server/auth/session.ts` (**novo**): `signSession`, `verifySession`, cookies (`buildSessionCookie`, `buildExpiredSessionCookie`, `readSessionCookie`), `SessionConfigError`.
+- `server/auth/google.ts` (**novo**): `verifyGoogleIdToken` (`google-auth-library`), `findInvitedUserByEmail` (case-insensitive), `isGoogleLoginConfigured`.
+- `server/auth/middleware.ts` (**novo**): `requireAuth`, `requireRole`, `getAuth`, tipos `AuthUser`/`AuthContext`.
+- `server/auth/origin.ts` (**novo**): CORS fechado com `credentials` e `requireAllowedOrigin` (CSRF).
+- `server/routes/auth.ts` (**novo**): `POST /api/auth/google`, `GET /api/auth/me`, `POST /api/auth/logout`.
+- `server/types/express.d.ts` (**novo**): `Request.auth`.
+- `server/app.ts`: health/auth/webhook montados **antes** do `requireAuth`; CORS restrito; `requireAllowedOrigin` + `requireAuth` em `/api`.
+- `server/helpers/tenant.ts`: `getRequestStore(req)`; `getDefaultStore()` restrito a seeds/scripts.
+- `server/services/leadState.ts`: `pauseAIForLead(storeId, leadId, hours)`, `resumeAIForLead(storeId, leadId)`, `ensureConversationForLead(storeId, leadId)`.
+- `server/services/whatsappFlow.ts` e `server/routes/webhooks.ts`: ajustados às novas assinaturas (webhook segue público com segredo).
+- Rotas refatoradas para tenant + papéis: `leads.ts`, `conversations.ts`, `products.ts`, `store.ts`, `ai.ts`, `aiConfig.ts`, `knowledge.ts`, `quickReplies.ts`, `devLogs.ts`, `whatsapp.ts`, `testMode.ts`, `learnings.ts`.
+
+**Frontend**
+- `src/auth/AuthContext.tsx` (**novo**): `user`, `store`, `loading`, `sessionExpired`, `loginWithGoogle`, `logout`, `refresh`, `hasRole`, `canAdmin`, `canDev`.
+- `src/views/LoginView.tsx` (**novo**): branding Malas SLZ, botão GIS, aviso de convite, erros amigáveis (`NOT_INVITED`, `USER_INACTIVE`, `GOOGLE_NOT_CONFIGURED`...) e estado "aguardando Client ID".
+- `src/vite-env.d.ts` (**novo**): tipos do GIS e `VITE_GOOGLE_CLIENT_ID`.
+- `src/App.tsx`: `AuthProvider` → splash → `LoginView` → `CRMProvider` + guarda de telas por papel.
+- `src/components/Header.tsx`: avatar/nome/papel e botão **Sair**; botão Dev só para `ADMIN`/`DEV`.
+- `src/components/Sidebar.tsx` e `MobileBottomNav.tsx`: itens filtrados por papel (SELLER sem Configurações/Linguagem/Aprendizados/Dev).
+- `src/context/CRMContext.tsx`: usa `useAuth`; não busca dev-logs para SELLER; não auto-provisiona WhatsApp sem ADMIN; escuta 403 e mostra toast; `storeId` real nos logs.
+- `src/services/api.ts`: `apiFetch` com `credentials: 'include'`, eventos `crm:session-expired` (401) e `crm:forbidden` (403), `ApiRequestError.code` e métodos `getMe`/`loginWithGoogle`/`logout`.
+- `src/types/index.ts`: `UserRole`, `AuthUser`, `AuthStore`, `AuthMe`.
+- `src/views/ChatView.tsx`: "Ensinar IA com esta resposta" e atalho de conexão só para ADMIN.
+- `src/views/ProductsView.tsx`: cadastro/edição/exclusão/estoque só para ADMIN (SELLER lê).
+- `src/views/DashboardView.tsx`: recomendações/atalhos de configuração da IA e de marca só para ADMIN.
+- `.env.example`: `GOOGLE_CLIENT_ID`, `VITE_GOOGLE_CLIENT_ID`, `AUTH_SESSION_SECRET`, opcionais `AUTH_COOKIE_SECURE`/`CORS_ALLOWED_ORIGINS`.
+
+**Docs/testes**
+- `docs/database/dicionario-do-banco-de-dados.md`: `users` atualizado, contagens reais (15 tabelas, 18 enums, 19 FKs, 187 colunas, 41 índices), pegadinhas 12/14/21–23 e snapshot.
+- `HANDOFF.md` e este arquivo.
+- `tmp/auth-test.ts` (68 asserções), `tmp/auth-ui-check.mjs` (20 verificações), `tmp/backup-pre-auth-2026-12-02T21-56-48-059Z.json` (descartáveis/gitignored).
+
+#### 15.3 Decisões técnicas tomadas
+
+- **Sessão "stateless" com verdade no banco**: o JWT carrega apenas `sub` (userId). Status, papel e loja vêm do `users`/`stores` a cada request; é o que faz `active = false` revogar imediatamente. Sem refresh token.
+- **Cookie e CSRF**: `httpOnly` protege contra XSS ler o token; `SameSite=Lax` + checagem de `Origin` nas escritas cobrem CSRF. CORS fechado (`APP_PUBLIC_URL` + localhost; em dev aceita `http://<IP-da-LAN>:3000` para testar no celular), nunca `origin: true`.
+- **Fail-closed**: sem `AUTH_SESSION_SECRET` (ou com menos de 32 caracteres) as rotas de auth devolvem 503 e o middleware recusa; sem `GOOGLE_CLIENT_ID`, `/api/auth/google` devolve 503 e a UI mostra o botão desabilitado.
+- **Convite = linha em `users`**: não há cadastro aberto. O login normaliza o e-mail em minúsculo e busca case-insensitive, exigindo `active = true`.
+- **Tenant explícito**: `getRequestStore(req)` é a única fonte em rota autenticada. Updates por `id` passaram a usar o "extended where" do Prisma (`where: { id, storeId }`), que devolve `P2025` → **404** quando o registro é de outra loja — sem revelar existência.
+- **Papéis (matriz efetiva)**:
+  - `ADMIN`: tudo.
+  - `SELLER`: leads/conversas (ler, responder, pausar/retomar IA, urgência, estágio), produtos/estoque **somente leitura**, feedback 👍/✏️ no chat, leitura de loja/ai-config/test-mode/status do WhatsApp.
+  - `DEV`: leitura geral + `/api/dev-logs` e diagnóstico; sem escrita de configuração.
+  - Escritas de produtos/estoque, loja, ai-config, test-mode, WhatsApp, knowledge, quick-replies, playbook e importação → **ADMIN**.
+  - **Desvio consciente do plano**: `GET /api/ai-config` e `GET /api/whatsapp/instance`/`GET /api/test-mode` são liberados a qualquer papel autenticado (o CRM precisa deles no boot/Header). As telas correspondentes ficam ocultas para SELLER e as escritas são negadas.
+- **SELLER sem telas de configuração**: além do menu, a guarda no `App` redireciona para Dashboard, e os atalhos do Dashboard/Chat foram escondidos. O backend é a defesa final (403 `FORBIDDEN_ROLE`).
+- **API sem `getDefaultStore()`**: o helper ficou só para seeds/scripts. O webhook resolve a loja pela instância/lead e continua público com segredo; `ensureConversationForLead` valida o `storeId` do lead.
+- **CORS/`Origin`**: o `cors` responde sem cabeçalho para origem desconhecida e `requireAllowedOrigin` devolve 403 `ORIGIN_NOT_ALLOWED` em escrita — testado.
+
+#### 15.4 Validação executada
+
+- **Backup lógico** antes da migration: `tmp/backup-pre-auth-2026-12-02T21-56-48-059Z.json` (1 loja, 2 usuários, 6 leads, 6 conversas, 31 mensagens, 6 produtos, 5 respostas rápidas, 1 instância WhatsApp).
+- **Migration**: `npx prisma migrate deploy` aplicou `20261202190000_auth_google` (7 migrations no total) e `npx prisma generate` regenerou o client.
+- **Seed**: `npm run seed:auth` → `tiago.h.zanardi@gmail.com` ADMIN ativo; `tiago@malasslz.com.br` e `mariana@malasslz.com.br` inativos (convite pendente).
+- **`npx tsx tmp/auth-test.ts` → 68/68**:
+  - sessão válida, adulterada, expirada, segredo errado e segredo ausente;
+  - flags do cookie (`httpOnly`, `SameSite=Lax`, `Path=/`, 7 dias, `Secure` quando forçado);
+  - 401 sem cookie/inválido/expirado, 403 para inativo e revogação imediata ao desativar;
+  - `requireRole`: SELLER 403 em dev-logs e em todas as escritas administrativas; ADMIN 200;
+  - rotas públicas (`health` 200, webhook `GET` 405) e login sem Client ID (503 `GOOGLE_NOT_CONFIGURED`);
+  - convite case-insensitive e e-mail não convidado → `null`;
+  - CSRF com `Origin` maliciosa → 403 `ORIGIN_NOT_ALLOWED`;
+  - **isolamento entre lojas**: lista não vaza, PATCH de lead, leitura de conversa/memória e DELETE de produto de outra loja → 404; E2E de escrita com cookie assinado → 200; logout → 200 + `Set-Cookie` expirado; sem cookie depois → 401.
+- **UI headless (Chrome/CDP) → 20/20** (`tmp/auth-ui-check.mjs`, screenshots em `tmp/auth-ui-*.png`): ADMIN vê Dashboard/Configurações/Aprendizados/nome/papel; SELLER não vê Configurações/Aprendizados/Linguagem/Área Dev; sem sessão cai no LoginView com aviso de convite e botão desabilitado; layouts 1440 px e 390 px.
+- **TypeScript/build**: `npx tsc -b`, `npx tsc -p tsconfig.server.json --noEmit` e `npm run build` verdes (bundle `index-CC5Sv6Ba.js`; build com `TMP` em `tmp/`).
+- **Baseline do banco**: 1 loja, 3 usuários, 6 leads, 6 conversas, 31 mensagens, 6 produtos, 5 respostas rápidas — fixtures de teste removidas.
+
+#### 15.5 Como testar agora (sem Client ID)
+
+1. Suba backend e frontend: `npm run server` (3001) e `npm run dev` (3000).
+2. Rode os testes automatizados: `npx tsx tmp/auth-test.ts` (não precisa de browser).
+3. **UI com cookie assinado**: gere um token para o ADMIN e cole no browser.
+   ```powershell
+   npx tsx tmp/auth-ui-tokens.ts   # grava tmp/auth-ui-tokens.json (adminToken/sellerToken)
+   ```
+   No Chrome: DevTools → Application → Cookies → `http://localhost:3000` → adicione `crm_session` com o valor de `adminToken` e marque `HttpOnly`. Recarregue. Para o vendedor, use `sellerToken`.
+4. Para o teste visual automatizado: Chrome com `--remote-debugging-port=9444` + `node tmp/auth-ui-check.mjs`.
+5. Sem cookie, `/api/leads` responde **401** e a tela cai no login — comportamento esperado.
+6. Se quiser testar o login Google **antes** de produção: crie o Client ID, preencha `GOOGLE_CLIENT_ID` e `VITE_GOOGLE_CLIENT_ID` no `.env`, **reinicie** o backend (tsx não recarrega) e o Vite.
+
+#### 15.6 Como ativar o login real com Google
+
+1. **Google Cloud** → projeto → *OAuth consent screen* (External/**Testing**, adicione os e-mails como test users) → *Credentials* → **OAuth client ID** → *Web application*.
+   - **Authorized JavaScript origins**: `http://localhost:3000` e `https://crm-facil-ia.vercel.app` (sem barra no final).
+   - Copie o **Client ID** (`xxxx.apps.googleusercontent.com`).
+2. Preencha no `.env` local:
+   ```env
+   GOOGLE_CLIENT_ID="...apps.googleusercontent.com"
+   VITE_GOOGLE_CLIENT_ID="...apps.googleusercontent.com"
+   AUTH_SESSION_SECRET="<32+ bytes aleatórios>"
+   ```
+   O segredo já foi gerado neste ambiente (66 caracteres). **Nunca** coloque o segredo em variável `VITE_*`.
+3. **Vercel (Production)**: cadastre `GOOGLE_CLIENT_ID`, `VITE_GOOGLE_CLIENT_ID`, `AUTH_SESSION_SECRET` (e confirme `APP_PUBLIC_URL`) e faça **Redeploy** — `VITE_*` é build-time e env nova não entra em deployment antigo.
+4. Teste manual:
+   - login com `tiago.h.zanardi@gmail.com` → entra como ADMIN, avatar/nome no Header;
+   - Gmail não convidado → "Este e-mail não foi convidado";
+   - recarregar mantém a sessão; **Sair** volta ao login e `/api/auth/me` responde 401;
+   - criar um convite de teste e entrar como SELLER → sem Configurações/Aprendizados/Dev/Importar; tentar `POST /api/products` com o cookie do vendedor → 403.
+5. **Convites**:
+   ```powershell
+   npm run seed:auth
+   $env:INVITE_EMAILS="vendedor@gmail.com:SELLER,dev@gmail.com:DEV"; npm run seed:auth
+   ```
+   Ou insira/ative a linha em `users` (Prisma Studio) com o `storeId` da Malas SLZ.
+
+#### 15.7 Pendências e próximos passos
+
+1. **Google Client ID** (bloqueia só o teste real). Depois: Vercel + Redeploy e o roteiro de 15.6.
+2. **Rate limit por usuário/IP** — adiado para a Onda 3 (D8); hoje o convite limita o universo de usuários.
+3. **Revogação de sessão por dispositivo** (`sessionVersion` no JWT) — hoje desativar o usuário revoga, mas logout em outro dispositivo não. Onda 3.
+4. **UI de gestão de usuários/convites** — hoje é seed/DB (D10).
+5. **Múltiplas lojas por usuário** (`membership`) — o modelo continua 1 loja por usuário.
+6. **Preview deployments da Vercel**: se forem usados, cadastrar a origem em `CORS_ALLOWED_ORIGINS` e nas origens do Google.
+7. Se o piloto precisar que o **vendedor edite catálogo/estoque**, basta remover `requireRole(Role.ADMIN)` das rotas de produto/estoque e reexibir os controles (`canAdmin` no `ProductsView`).
+8. **Onda 2/S6** segue intocada (nenhuma mudança na auto-resposta geral).

@@ -1,13 +1,15 @@
 import { Router } from 'express';
+import { Role } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
+import { requireRole } from '../auth/middleware.js';
 
 export const storeRouter = Router();
 
-// GET /api/store - Retorna configurações da loja
-storeRouter.get('/', async (_req, res) => {
+// GET /api/store - Retorna configurações da loja (todos os papéis)
+storeRouter.get('/', (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     res.json({
       id: store.id,
       name: store.name,
@@ -30,10 +32,10 @@ storeRouter.get('/', async (_req, res) => {
   }
 });
 
-// PUT /api/store - Atualiza dados da loja e identidade visual
-storeRouter.put('/', async (req, res) => {
+// PUT /api/store - Atualiza dados da loja e identidade visual (ADMIN)
+storeRouter.put('/', requireRole(Role.ADMIN), async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
     const {
       name,
       segment,

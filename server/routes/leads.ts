@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../db.js';
-import { getDefaultStore } from '../helpers/tenant.js';
+import { getRequestStore } from '../helpers/tenant.js';
 import { formatLead, toClientStage, toPrismaStage } from '../helpers/mappers.js';
 import { pauseAIForLead, resumeAIForLead, resumeExpiredPauses } from '../services/leadState.js';
 import { clearLeadMemory, getLeadMemory } from '../services/leadMemory.js';
@@ -12,9 +12,9 @@ const LEAD_INCLUDE = {
 } as const;
 
 // GET /api/leads - Lista o pipeline com estágio, IA e última mensagem
-leadsRouter.get('/', async (_req, res) => {
+leadsRouter.get('/', async (req, res) => {
   try {
-    const store = await getDefaultStore();
+    const store = getRequestStore(req);
 
     // Pausas de 24h vencidas devolvem o atendimento para a IA automaticamente.
     await resumeExpiredPauses(store.id);
@@ -35,6 +35,7 @@ leadsRouter.get('/', async (_req, res) => {
 // PATCH /api/leads/:id/stage - Move o lead no funil
 leadsRouter.patch('/:id/stage', async (req, res) => {
   try {
+    const store = getRequestStore(req);
     const { id } = req.params;
     const { stage } = req.body ?? {};
 
@@ -45,7 +46,7 @@ leadsRouter.patch('/:id/stage', async (req, res) => {
     const prismaStage = toPrismaStage(stage);
 
     const updated = await prisma.lead.update({
-      where: { id },
+      where: { id, storeId: store.id },
       data: {
         stage: prismaStage,
         lastInteraction: new Date(),
@@ -53,9 +54,9 @@ leadsRouter.patch('/:id/stage', async (req, res) => {
       include: LEAD_INCLUDE,
     });
 
-    // Mantém a conversa sincronizada com o funil.
+    // Mantém a conversa sincronizada com o funil (sempre dentro da mesma loja).
     await prisma.conversation.updateMany({
-      where: { leadId: id },
+      where: { leadId: id, storeId: store.id },
       data: { stage: prismaStage },
     });
 
@@ -72,6 +73,7 @@ leadsRouter.patch('/:id/stage', async (req, res) => {
 // PATCH /api/leads/:id/ai-status - Pausa (intervenção humana) ou retoma a IA
 leadsRouter.patch('/:id/ai-status', async (req, res) => {
   try {
+    const store = getRequestStore(req);
     const { id } = req.params;
     const { status, hours } = req.body ?? {};
 
@@ -80,15 +82,14 @@ leadsRouter.patch('/:id/ai-status', async (req, res) => {
     }
 
     if (status === 'paused') {
-      const store = await getDefaultStore();
       const pauseHours = Number(hours) > 0 ? Number(hours) : store.interventionPauseHours;
-      await pauseAIForLead(id, pauseHours);
+      await pauseAIForLead(store.id, id, pauseHours);
     } else {
-      await resumeAIForLead(id);
+      await resumeAIForLead(store.id, id);
     }
 
-    const lead = await prisma.lead.findUnique({
-      where: { id },
+    const lead = await prisma.lead.findFirst({
+      where: { id, storeId: store.id },
       include: LEAD_INCLUDE,
     });
     if (!lead) return res.status(404).json({ error: 'Lead não encontrado.' });
@@ -106,6 +107,7 @@ leadsRouter.patch('/:id/ai-status', async (req, res) => {
 // PATCH /api/leads/:id/urgency - Marca/desmarca lead como urgente
 leadsRouter.patch('/:id/urgency', async (req, res) => {
   try {
+    const store = getRequestStore(req);
     const { id } = req.params;
     const { urgent, urgentReason } = req.body ?? {};
 
@@ -114,7 +116,7 @@ leadsRouter.patch('/:id/urgency', async (req, res) => {
     }
 
     const updated = await prisma.lead.update({
-      where: { id },
+      where: { id, storeId: store.id },
       data: {
         urgent,
         urgentReason: urgent ? urgentReason || null : null,
@@ -135,12 +137,12 @@ leadsRouter.patch('/:id/urgency', async (req, res) => {
 // GET /api/leads/:id/memory - Memória do lead (resumo rolante + fatos estruturados)
 leadsRouter.get('/:id/memory', async (req, res) => {
   try {
-    const store = await getDefaultStore();
-    const lead = await prisma.lead.findUnique({
-      where: { id: req.params.id },
+    const store = getRequestStore(req);
+    const lead = await prisma.lead.findFirst({
+      where: { id: req.params.id, storeId: store.id },
       select: { id: true, storeId: true },
     });
-    if (!lead || lead.storeId !== store.id) {
+    if (!lead) {
       return res.status(404).json({ error: 'Lead não encontrado.' });
     }
 
@@ -161,12 +163,12 @@ leadsRouter.get('/:id/memory', async (req, res) => {
 // DELETE /api/leads/:id/memory - "Esquece" o lead (reset manual / direito ao esquecimento)
 leadsRouter.delete('/:id/memory', async (req, res) => {
   try {
-    const store = await getDefaultStore();
-    const lead = await prisma.lead.findUnique({
-      where: { id: req.params.id },
+    const store = getRequestStore(req);
+    const lead = await prisma.lead.findFirst({
+      where: { id: req.params.id, storeId: store.id },
       select: { id: true, storeId: true },
     });
-    if (!lead || lead.storeId !== store.id) {
+    if (!lead) {
       return res.status(404).json({ error: 'Lead não encontrado.' });
     }
 
@@ -181,6 +183,7 @@ leadsRouter.delete('/:id/memory', async (req, res) => {
 // PATCH /api/leads/:id - Atualiza dados básicos do lead (nome, interesse, valor)
 leadsRouter.patch('/:id', async (req, res) => {
   try {
+    const store = getRequestStore(req);
     const { id } = req.params;
     const { name, phone, interest, estimatedValue, tags } = req.body ?? {};
 
@@ -196,7 +199,7 @@ leadsRouter.patch('/:id', async (req, res) => {
     }
 
     const updated = await prisma.lead.update({
-      where: { id },
+      where: { id, storeId: store.id },
       data,
       include: LEAD_INCLUDE,
     });
