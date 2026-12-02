@@ -138,7 +138,7 @@ Entender esta sequência resolve 80% das dúvidas sobre o banco:
 7. Para gerar a resposta da IA, o backend lê **`ai_configs`** (tom/emojis/gírias/CTA), **`products`** (só ativos com estoque), **`quick_replies`**, os **`ai_learnings` ativos** (playbook, cortado por orçamento) e **`ai_knowledge`** (últimos 20 ensinamentos legados) e monta o prompt.
 8. Toda chamada de LLM grava um **`dev_logs`** com `level = 'AI_CALL'`, tokens e latência — é o que a Área Dev mostra.
 9. Quando o humano ensina a IA pelo botão antigo, nasce um **`ai_knowledge`** (`source = 'HUMANO_CHAT'`).
-10. Quando o humano dá **👍/✏️** numa resposta da IA, nasce (ou é atualizado) um **`ai_learnings`** (`source = 'FEEDBACK'`) e a mensagem vira `isLearned = true`. Esse é o caminho recomendado a partir da Fase 16.
+10. Quando o humano dá **👍/✏️** numa resposta da IA, nasce (ou é atualizado) um **`ai_learnings`** (`source = 'FEEDBACK'`) e a mensagem vira `isLearned = true`. Esse é o caminho recomendado desde a **Fase 13** (feature 16).
 
 ---
 
@@ -347,7 +347,7 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 **Quem escreve:** `POST /api/knowledge` (botão "Ensinar IA com esta resposta" e cadastro manual na tela de IA).
 **Quem lê:** `generateAIReply` (os **20 mais recentes**), no bloco `## BASE DE CONHECIMENTO DA LOJA (perguntas frequentes · legado)`.
 
-> **Caminho novo (Fase 16):** o playbook `ai_learnings` (seção 5.11.3) é o lugar recomendado para ensinar a IA — tem tipo, origem, revisão, dedupe e métrica de uso. Esta tabela continua funcionando e será migrada numa fatia futura; não a apague sem plano.
+> **Caminho novo (Fase 13, feature 16):** o playbook `ai_learnings` (seção 5.11.3) é o lugar recomendado para ensinar a IA — tem tipo, origem, revisão, dedupe e métrica de uso. Esta tabela continua funcionando e será migrada numa fatia futura; não a apague sem plano.
 
 | Coluna | Tipo | Nulo? | Padrão | Descrição |
 |---|---|:--:|---|---|
