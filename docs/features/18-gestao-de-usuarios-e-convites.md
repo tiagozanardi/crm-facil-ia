@@ -63,6 +63,8 @@ Cobre: menu/tela para ADMIN, métricas, lista com ADMIN, modal de convite, convi
 5. Envie o link do CRM; a pessoa clica em **Fazer Login com o Google**.
 6. Teste **Editar**, **Desativar** (a sessão cai na hora) e **Ativar**.
 
+**Produção (2026-12-02, deploy `13ab78e`)** — 12 asserções de API contra `https://crm-facil-ia.vercel.app`: ADMIN 200, anônimo 401, SELLER 403, convite 201, duplicado 409, PATCH de papel, desativação, `Origin` maliciosa 403; e 7 verificações de UI (menu/tela, lista com ADMIN, `Google vinculado`, 0 erros de console) com screenshot em `tmp/prod-team.png`. Banco restaurado com 3 usuários.
+
 ### 5. Pendências ou Próximos Passos
 1. **Envio de e-mail de convite** (SMTP/Resend) com link e instruções — hoje é manual.
 2. **Exclusão/anonimização** de usuário (LGPD) — hoje só desativa.
