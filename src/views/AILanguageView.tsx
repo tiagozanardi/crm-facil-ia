@@ -3,6 +3,7 @@ import { useCRM } from '../context/CRMContext';
 import { AIConfig, QuickReply } from '../types';
 import { 
   Bot, 
+  Brain,
   Sparkles, 
   Smile, 
   MessageCircle, 
@@ -30,7 +31,8 @@ export const AILanguageView: React.FC = () => {
     removeQuickReply,
     aiKnowledge,
     removeKnowledge,
-    storeSettings
+    storeSettings,
+    setCurrentView
   } = useCRM();
 
   // Estado local para simular respostas em tempo real no Playground
@@ -131,9 +133,21 @@ export const AILanguageView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-lg border border-emerald-200 font-semibold">
-          <Sparkles className="w-4 h-4 text-emerald-600" />
-          <span>Prompt Interno Otimizado Ativo</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCurrentView('ai_learnings')}
+            className="text-xs bg-brand-50 text-brand-700 px-3 py-1.5 rounded-lg border border-brand-200 font-semibold hover:bg-brand-100 transition-colors flex items-center gap-1.5"
+            title="Ver o que a IA aprendeu com feedbacks e cadastros manuais"
+          >
+            <Brain className="w-4 h-4 text-brand-600" />
+            Aprendizados da IA
+          </button>
+
+          <div className="flex items-center gap-2 text-xs bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-lg border border-emerald-200 font-semibold">
+            <Sparkles className="w-4 h-4 text-emerald-600" />
+            <span>Prompt Interno Otimizado Ativo</span>
+          </div>
         </div>
       </div>
 

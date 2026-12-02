@@ -83,6 +83,7 @@ export type ViewType =
   | 'chats' 
   | 'products'
   | 'ai_config' 
+  | 'ai_learnings'
   | 'follow_up' 
   | 'post_sale' 
   | 'settings' 
@@ -118,6 +119,8 @@ interface CRMContextType {
     latencyMs: number;
     model: string;
   }>;
+  /** Marca localmente que a mensagem virou aprendizado (👍/✏️) para exibir o selo "Aprendida". */
+  markMessageLearned: (leadId: string, messageId: string) => void;
   pauseAIForLead: (leadId: string, hours?: number) => void;
   resumeAIForLead: (leadId: string) => void;
   teachAIFromMessage: (text: string, referenceQuestion?: string) => void;
@@ -745,8 +748,24 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addNotification('IA reativada com sucesso para este chat!');
   };
 
-  const teachAIFromMessage = (text: string, referenceQuestion = 'Dúvida do cliente no atendimento') => {
-    const tempId = `k-${Date.now()}`;
+  /** Selo "Aprendida" no chat depois de 👍/✏️ (o banco marca `messages.isLearned`). */
+  const markMessageLearned = (leadId: string, messageId: string) => {
+    setConversations(prev => {
+      const conversation = prev[leadId];
+      if (!conversation) return prev;
+      return {
+        ...prev,
+        [leadId]: {
+          ...conversation,
+          messages: conversation.messages.map(message =>
+            message.id === messageId ? { ...message, isLearned: true } : message,
+          ),
+        },
+      };
+    });
+  };
+
+  const teachAIFromMessage = (text: string, referenceQuestion = 'Dúvida do cliente no atendimento') => {    const tempId = `k-${Date.now()}`;
     const newItem: AIKnowledgeItem = {
       id: tempId,
       question: referenceQuestion,
@@ -934,6 +953,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       generateAIReplyForLead,
       pauseAIForLead,
       resumeAIForLead,
+      markMessageLearned,
       teachAIFromMessage,
       quickReplies,
       addQuickReply,

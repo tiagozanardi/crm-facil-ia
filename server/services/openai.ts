@@ -60,6 +60,11 @@ export function buildSystemPrompt(
   products: ProductContext[],
   quickReplies: QuickReplyContext[],
   knowledgeChunks: string[] = [],
+  /**
+   * Bloco "PLAYBOOK DA LOJA" já montado e cortado por orçamento (ver `services/learning.ts`).
+   * `null` = a loja ainda não tem aprendizados ativos.
+   */
+  playbookBlock: string | null = null,
 ): string {
   // 1. Tom de voz
   const toneInstructions: Record<string, string> = {
@@ -136,14 +141,14 @@ ${slangInstructions[aiConfig.slangType] || slangInstructions.neutro}
 
 ## ESTRATÉGIA DE CTA (CHAMADA PARA AÇÃO)
 ${ctaInstructions[aiConfig.ctaStrategy] || ctaInstructions.consultor_humano}
-
+${playbookBlock ? `\n${playbookBlock}\n` : ''}
 ## CATÁLOGO DE PRODUTOS DISPONÍVEIS (use APENAS estes)
 ${catalogText}
 
 ## RESPOSTAS RÁPIDAS CADASTRADAS (use quando relevante)
 ${quickRepliesText}
 
-## BASE DE CONHECIMENTO DA LOJA
+## BASE DE CONHECIMENTO DA LOJA (perguntas frequentes · legado)
 ${knowledgeText}
 
 ## INFORMAÇÕES DA LOJA

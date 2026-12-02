@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useCRM } from '../context/CRMContext';
 import { Product, ChatMessage } from '../types';
+import { apiService } from '../services/api';
 import { 
   Search, 
   Send, 
@@ -21,7 +22,10 @@ import {
   Plus,
   Package,
   Loader2,
-  WifiOff
+  WifiOff,
+  ThumbsUp,
+  Pencil,
+  BadgeCheck
 } from 'lucide-react';
 
 /** Polling do inbox (S5b): 5 s, somente com a aba visível. */
@@ -78,6 +82,7 @@ export const ChatView: React.FC = () => {
     generateAIReplyForLead,
     pauseAIForLead, 
     resumeAIForLead, 
+    markMessageLearned,
     teachAIFromMessage, 
     quickReplies,
     products,
@@ -94,6 +99,17 @@ export const ChatView: React.FC = () => {
   const [showProductsModal, setShowProductsModal] = useState(false);
   const [learningMessageId, setLearningMessageId] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
+
+  // Feedback da IA (Fase 16 / fatia B): 👍 "usar sempre" e ✏️ "corrigir".
+  const [positiveBusyId, setPositiveBusyId] = useState<string | null>(null);
+  const [feedbackTarget, setFeedbackTarget] = useState<{
+    messageId: string;
+    answer: string;
+    question: string | null;
+  } | null>(null);
+  const [correctedText, setCorrectedText] = useState('');
+  const [feedbackRule, setFeedbackRule] = useState('');
+  const [savingFeedback, setSavingFeedback] = useState(false);
 
   // Filtro de conversas por telefone ou nome
   const filteredLeads = leads.filter(l => 
@@ -216,6 +232,72 @@ export const ChatView: React.FC = () => {
     teachAIFromMessage(msgText, `Dúvida do cliente atendido em ${activeLead?.name}`);
     setLearningMessageId(msgId);
     setTimeout(() => setLearningMessageId(null), 3000);
+  };
+
+  /** Pergunta do cliente imediatamente anterior à resposta da IA (contexto do feedback). */
+  const findPreviousClientQuestion = (messageId: string): string | null => {
+    const messages = activeConversation?.messages ?? [];
+    const index = messages.findIndex((item) => item.id === messageId);
+    for (let i = index - 1; i >= 0; i -= 1) {
+      if (messages[i].sender === 'client') return messages[i].text;
+    }
+    return null;
+  };
+
+  /** 👍 "usar sempre": cria um FAQ no playbook da loja e vale nas próximas conversas. */
+  const handlePositiveFeedback = async (msg: ChatMessage) => {
+    if (!activeLead || positiveBusyId) return;
+
+    setPositiveBusyId(msg.id);
+    try {
+      await apiService.sendLearningFeedback({
+        messageId: msg.id,
+        leadId: activeLead.id,
+        rating: 'positive',
+      });
+      markMessageLearned(activeLead.id, msg.id);
+      addNotification('✨ A IA aprendeu. Vale para as próximas conversas.');
+    } catch (err: any) {
+      addNotification(`❌ ${err?.message || 'Não foi possível registrar o feedback.'}`);
+    } finally {
+      setPositiveBusyId(null);
+    }
+  };
+
+  const openCorrectionModal = (msg: ChatMessage) => {
+    setFeedbackTarget({
+      messageId: msg.id,
+      answer: msg.text,
+      question: findPreviousClientQuestion(msg.id),
+    });
+    setCorrectedText('');
+    setFeedbackRule('');
+  };
+
+  /** ✏️ "corrigir": grava a correção (e a regra opcional) no playbook. */
+  const handleSubmitCorrection = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!activeLead || !feedbackTarget || !correctedText.trim() || savingFeedback) return;
+
+    setSavingFeedback(true);
+    try {
+      await apiService.sendLearningFeedback({
+        messageId: feedbackTarget.messageId,
+        leadId: activeLead.id,
+        rating: 'negative',
+        correctedText: correctedText.trim(),
+        ...(feedbackRule.trim() ? { rule: feedbackRule.trim() } : {}),
+      });
+      markMessageLearned(activeLead.id, feedbackTarget.messageId);
+      setFeedbackTarget(null);
+      setCorrectedText('');
+      setFeedbackRule('');
+      addNotification('✨ A IA aprendeu. Vale para as próximas conversas.');
+    } catch (err: any) {
+      addNotification(`❌ ${err?.message || 'Não foi possível salvar a correção.'}`);
+    } finally {
+      setSavingFeedback(false);
+    }
   };
 
   // Gera uma resposta com GPT usando o catálogo + histórico real da conversa.
@@ -474,6 +556,48 @@ export const ChatView: React.FC = () => {
                     {/* Texto da Mensagem */}
                     <p className="leading-relaxed whitespace-pre-wrap">{msg.text}</p>
 
+                    {/* Feedback da IA (Fase 16 / fatia B): 👍 usar sempre · ✏️ corrigir */}
+                    {isAi && (
+                      <div className="mt-2 pt-1.5 border-t border-white/20 flex items-center justify-between gap-2 text-[10px]">
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => void handlePositiveFeedback(msg)}
+                            disabled={positiveBusyId === msg.id}
+                            className="flex items-center gap-1 font-bold text-emerald-100 hover:text-white disabled:opacity-60 transition-colors"
+                            title="A IA deve responder sempre assim para perguntas parecidas"
+                          >
+                            {positiveBusyId === msg.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <ThumbsUp className="w-3 h-3" />
+                            )}
+                            Usar sempre
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openCorrectionModal(msg)}
+                            className="flex items-center gap-1 font-bold text-amber-100 hover:text-white transition-colors"
+                            title="Dizer como a IA deveria ter respondido"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            Corrigir
+                          </button>
+                        </div>
+
+                        {msg.isLearned && (
+                          <span
+                            className="flex items-center gap-1 text-[9px] text-emerald-100/90"
+                            title="Esta resposta virou aprendizado da IA"
+                          >
+                            <BadgeCheck className="w-3 h-3" />
+                            Aprendida
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     {/* Recurso de Aprendizado da IA: Quando o humano respondeu */}
                     {isAgent && (
                       <div className="mt-2 pt-1.5 border-t border-white/20 flex items-center justify-between text-[10px]">
@@ -679,6 +803,107 @@ export const ChatView: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* MODAL DE CORREÇÃO DA RESPOSTA DA IA (Fase 16 / fatia B) */}
+      {feedbackTarget && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSubmitCorrection}
+            className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-gray-200 max-h-[88vh] overflow-y-auto space-y-3"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <Pencil className="w-5 h-5 text-amber-600" />
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">Corrigir resposta da IA</h3>
+                  <p className="text-[10px] text-gray-500">
+                    A correção entra no playbook e vale para as próximas conversas.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFeedbackTarget(null)}
+                className="p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {feedbackTarget.question && (
+              <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
+                <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wide mb-0.5">
+                  Cliente perguntou
+                </div>
+                <p className="text-xs text-gray-800 whitespace-pre-wrap">
+                  {feedbackTarget.question}
+                </p>
+              </div>
+            )}
+
+            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200">
+              <div className="text-[10px] font-bold text-rose-600 uppercase tracking-wide mb-0.5">
+                A IA respondeu (errado)
+              </div>
+              <p className="text-xs text-rose-900 whitespace-pre-wrap">{feedbackTarget.answer}</p>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold text-gray-700">
+                O que deveria ter sido dito? <span className="text-rose-500">*</span>
+              </label>
+              <textarea
+                value={correctedText}
+                onChange={(e) => setCorrectedText(e.target.value)}
+                rows={3}
+                maxLength={1000}
+                autoFocus
+                placeholder="Ex.: O desconto no Pix é de 7% e posso gerar o link agora."
+                className="w-full mt-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs focus:outline-none focus:border-brand-500"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold text-gray-700">
+                Regra para o futuro (opcional)
+              </label>
+              <input
+                type="text"
+                value={feedbackRule}
+                onChange={(e) => setFeedbackRule(e.target.value)}
+                maxLength={500}
+                placeholder="Ex.: O desconto no Pix é sempre 7%."
+                className="w-full mt-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs focus:outline-none focus:border-brand-500"
+              />
+              <p className="text-[10px] text-gray-400 mt-1">
+                Vira uma regra do negócio, com prioridade sobre o estilo.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setFeedbackTarget(null)}
+                className="px-3 py-2 rounded-lg bg-gray-100 text-gray-700 text-xs font-semibold hover:bg-gray-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingFeedback || !correctedText.trim()}
+                className="px-4 py-2 rounded-lg bg-brand-500 text-white text-xs font-bold hover:bg-brand-600 disabled:opacity-40 flex items-center gap-1.5"
+              >
+                {savingFeedback ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                {savingFeedback ? 'Ensinando...' : 'Salvar e ensinar'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

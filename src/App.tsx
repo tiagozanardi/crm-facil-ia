@@ -11,6 +11,7 @@ import { KanbanView } from './views/KanbanView';
 import { ChatView } from './views/ChatView';
 import { ProductsView } from './views/ProductsView';
 import { AILanguageView } from './views/AILanguageView';
+import { AILearningsView } from './views/AILearningsView';
 import { FollowUpView } from './views/FollowUpView';
 import { PostSaleView } from './views/PostSaleView';
 import { SettingsView } from './views/SettingsView';
@@ -34,6 +35,8 @@ const MainContent: React.FC = () => {
         return <ProductsView />;
       case 'ai_config':
         return <AILanguageView />;
+      case 'ai_learnings':
+        return <AILearningsView />;
       case 'follow_up':
         return <FollowUpView />;
       case 'post_sale':

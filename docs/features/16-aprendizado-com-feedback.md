@@ -1,7 +1,7 @@
 # Feature Handoff: Aprendizado da IA com feedbacks e conversas importadas
 - **Data**: 2026-12-01
-- **Agente / Plataforma**: DeepSeek Harness (planejamento)
-- **Status**: 📝 **Planejado** — nenhum código de produção foi alterado ainda
+- **Agente / Plataforma**: DeepSeek Harness
+- **Status**: 🟡 **Parcial** — fatias **A + B entregues em 2026-12-01** (playbook da IA + feedback no chat); fatias **C (importação `.txt`) e D (contradição/métricas avançadas)** pendentes
 
 ### 1. Objetivo da Feature
 Fazer a IA **aprender de verdade com o lojista**, antes de ligar a resposta automática para todos os clientes (etapa 5 do roadmap). Duas entradas:
@@ -175,10 +175,12 @@ Todas as rotas seguem o padrão atual (Express + Prisma, sem auth por enquanto �
 ### 9. Fatias de entrega e critérios de aceite
 | Fatia | Entrega | Critério de aceite |
 |---|---|---|
-| **A** | Migration `AILearning` + serviço `server/services/learning.ts` (dedupe, seleção por orçamento) + CRUD `/api/learnings` + bloco no prompt + tela lista/edição + testes | Item criado manualmente entra no prompt; `tsc`/`build` verdes; teste de orçamento/seleção |
-| **B** | Feedback no chat: rotas + modal 👍/✏️ + `isLearned` + tela mostrando origem | 👎 com correção muda a próxima resposta; 👍 cria FAQ; testes com lead temporário e limpeza |
-| **C** | Importação `.txt`/paste: parser, extração em chunks, revisão e `apply` | Conversa de 50+ mensagens gera ≥5 itens; rejeitados não entram; nada ativa sem aprovação |
-| **D** | Contradição, dedupe no reduce, métricas (`useCount`, DevLog) e testes de regressão | Dedupe não duplica; conflito aparece na revisão; DevLog registra `learningsUsed` |
+| **A** ✅ 2026-12-01 | Migration `AILearning` + serviço `server/services/learning.ts` (dedupe, seleção por orçamento) + CRUD `/api/learnings` + bloco no prompt + tela lista/edição + testes | Item criado manualmente entra no prompt; `tsc`/`build` verdes; teste de orçamento/seleção |
+| **B** ✅ 2026-12-01 | Feedback no chat: rotas + modal 👍/✏️ + `isLearned` + tela mostrando origem | 👎 com correção muda a próxima resposta; 👍 cria FAQ; testes com lead temporário e limpeza |
+| **C** ⏳ | Importação `.txt`/paste: parser, extração em chunks, revisão e `apply` | Conversa de 50+ mensagens gera ≥5 itens; rejeitados não entram; nada ativa sem aprovação |
+| **D** ⏳ | Contradição, dedupe no reduce, métricas (`useCount`, DevLog) e testes de regressão | Dedupe não duplica; conflito aparece na revisão; DevLog registra `learningsUsed` |
+
+> **Observação:** o `useCount`/`learningsUsed` do DevLog (previsto para a fatia D) já foi entregue junto da fatia A, porque o serviço de seleção precisava da métrica para validar o E2E. A fatia D fica com contradição/dedupe do importador.
 
 Ordem recomendada: **A → B → C → D**. B entrega valor imediato e valida o ciclo antes do importador.
 
@@ -199,14 +201,15 @@ Ordem recomendada: **A → B → C → D**. B entrega valor imediato e valida o 
 
 ### 12. Prompt para o próximo chat
 > Leia `AGENTS.md`, `HANDOFF.md`, `docs/features/15-memoria-do-lead.md` e
-> `docs/features/16-aprendizado-com-feedback.md` (este arquivo). Implemente as fatias **A e B**
-> (playbook + feedback no chat) nesta ordem, sem tocar na Onda 2/S6 (auto-resposta geral).
-> Comece com backup lógico, migration aditiva e `prisma migrate deploy`; depois o serviço
-> `server/services/learning.ts`, rotas, integração no `buildSystemPrompt` e a tela de
-> "Aprendizados da IA". Valide com testes de parser/dedupe/orçamento + um E2E de feedback com lead
-> temporário, limpe o banco, rode `tsc` e `npm run build`, atualize o dicionário do banco e o
-> `HANDOFF.md`, e faça commit semântico + push. Use permissão ampliada para Prisma/build/push.
-> A importação de conversa (fatia C) fica para a rodada seguinte.
+> `docs/features/16-aprendizado-com-feedback.md` (este arquivo). As fatias **A e B já estão
+> entregues** (playbook + feedback no chat). Implemente a **fatia C** (importação de conversa
+> `.txt`/texto colado): parser Android/iOS/multilinha, extração em chunks com
+> `response_format: json_object`, candidatos `PENDING` ligados a `KnowledgeImport` e tela de
+> revisão/aplicar. Use as rotas e o modelo já criados (`ai_learnings`, `knowledge_imports`,
+> `learning.ts`), sem tocar na Onda 2/S6. Comece com backup lógico; a migration da fatia C é
+> **aditiva** (só se precisar de coluna nova). Valide com parser unitário + E2E de importação,
+> limpe o banco, rode `tsc`/`npm run build`, atualize dicionário e `HANDOFF.md` e faça commit
+> semântico + push. Permissão ampliada para Prisma/build/push.
 
 ### 13. Fora de escopo (não fazer agora)
 - OCR/print/PDF; transcrição de áudio.
@@ -214,3 +217,55 @@ Ordem recomendada: **A → B → C → D**. B entrega valor imediato e valida o 
 - Regras por produto/estágio do funil, A/B test de estilos.
 - Autenticação/permissões (Onda 3).
 - Migração automática dos `ai_knowledge` legados.
+
+---
+
+### 14. Entrega das fatias A e B (2026-12-01)
+
+#### 14.1 Arquivos criados ou modificados
+- `prisma/schema.prisma`: enums `LearningKind`/`LearningSource`/`LearningStatus`/`ImportStatus`, modelos `AILearning` e `KnowledgeImport`, relações em `Store`/`Lead`.
+- `prisma/migrations/20261201205500_aprendizado_ia/migration.sql` (**novo**): migration aditiva (4 enums, 2 tabelas, 4 índices, 3 FKs).
+- `server/services/learning.ts` (**novo**): normalização/dedupe, validação, seleção por prioridade/orçamento, bloco de prompt, CRUD, feedback 👍/✏️ e métricas de uso.
+- `server/routes/learnings.ts` (**novo**): `GET/POST /api/learnings`, `PATCH/DELETE /api/learnings/:id`, `POST /api/learnings/feedback`.
+- `server/app.ts`: registra `/api/learnings`.
+- `server/services/openai.ts`: `buildSystemPrompt` ganhou o 6º parâmetro `playbookBlock` (seção `## PLAYBOOK DA LOJA` depois do CTA); a antiga seção de conhecimento virou `(perguntas frequentes · legado)`.
+- `server/services/ai.ts`: carrega o playbook antes do prompt (`loadPlaybookSafely`, fail-open), injeta o bloco, grava `playbookItems`/`playbookTokensEstimate`/`playbookOmitted`/`learningsUsed` no `DevLog` e chama `trackPlaybookUsage`.
+- `src/types/index.ts`: tipos `AILearning`, `LearningKind`, `LearningSource`, `LearningStatus`, `LearningFeedbackResult`.
+- `src/services/api.ts`: `getLearnings`, `createLearning`, `updateLearning`, `archiveLearning`, `removeLearning`, `sendLearningFeedback`.
+- `src/context/CRMContext.tsx`: `ViewType = 'ai_learnings'` e `markMessageLearned` (selo "Aprendida" no chat).
+- `src/App.tsx`, `src/components/Sidebar.tsx`: rota e item "Aprendizados da IA" ao lado de "Linguagem da IA".
+- `src/views/AILearningsView.tsx` (**novo**): tela com grupos em acordeão (correção → regra → objeção → CTA → FAQ → estilo), cadastro manual, edição, arquivar/ativar, excluir, origem/data/`useCount`, contadores e filtro de arquivados.
+- `src/views/AILanguageView.tsx`: atalho "Aprendizados da IA" no cabeçalho.
+- `src/views/ChatView.tsx`: ações 👍 "Usar sempre" e ✏️ "Corrigir" nas respostas da IA, modal de correção (pergunta do cliente + resposta errada + o que deveria ser dito + regra opcional) e selo "Aprendida".
+- `docs/database/dicionario-do-banco-de-dados.md`: seções 5.11.3/5.11.4, novos enums, índices (40), pegadinhas 16–20 e snapshot.
+- `HANDOFF.md` e este arquivo.
+- `tmp/learning-test.ts`, `tmp/learning-e2e.ts`, `tmp/backup-pre-aprendizado.mjs` (descartáveis, gitignored).
+
+#### 14.2 Decisões técnicas tomadas
+- **O prompt recebe o bloco pronto** (`playbookBlock: string | null`) em vez de uma estrutura de itens: `learning.ts` é o único dono da prioridade, do orçamento e da formatação, e `openai.ts` só posiciona o texto.
+- **`ai_knowledge` legado fica fora do orçamento de 800 tokens**, numa seção própria logo abaixo do playbook. Assim os itens revisados não competem com os 20 ensinamentos antigos; a migração do legado fica para depois.
+- **`dedupeKey` inclui o tipo** (`kind + título + conteúdo` normalizados + SHA-256). O mesmo texto pode ser uma `RULE` e uma `FAQ` sem uma sobrescrever a outra. O upsert é `findFirst` + `create/update` (a unique composta é a última defesa contra corrida).
+- **`DELETE` arquiva por padrão** (auditoria) e `?hard=1` apaga de vez; a tela usa "Arquivar" como ação principal e pede confirmação para excluir.
+- **Feedback ativo na hora** (não passa por revisão) e **`messages.isLearned = true`** no caminho novo; o botão legado continua apenas em `ai_knowledge`.
+- **Feedback só em resposta da IA** e `leadId` opcional validado contra a conversa (proteção contra troca de mensagem entre abas).
+- **Tela própria no menu** em vez de dentro de Configurações: é onde o lojista vai voltar para revisar o que ensinou; as duas telas têm atalho cruzado.
+- **Limite de 60 ativos por tipo** aplicado na criação (409 com mensagem amigável); a UI mostra o erro no toast.
+- **Importação sinalizada como próxima entrega** num aviso — sem botão morto nem endpoint prematuro.
+
+#### 14.3 Testes e validação
+- **`npx tsx tmp/learning-test.ts` → 61/61**: normalização/dedupe (acento/caixa/pontuação/kind), validação, prioridade, ordem por recência, orçamento (inclusive item gigante omitido), bloco de prompt, rascunhos 👍/👎 e integração real no banco (CRUD, dedupe, `useCount`, arquivamento, `isLearned`, isolamento por loja, limpeza).
+- **`npx tsx tmp/learning-e2e.ts` → 33/33** (API local): 👎 criou `CORRECTION` + `RULE` e a **próxima resposta trocou 3% por 7%**; 👍 criou FAQ; `GET/POST/PATCH/DELETE` validados; `DevLog` com `learningsUsed` e `playbookTokensEstimate ≤ 800`; limpeza exata no baseline (**6 leads, 6 conversas, 31 mensagens, 0 aprendizados**).
+- **TypeScript/build**: `npx tsc -b`, `npx tsc -p tsconfig.server.json --noEmit` e `npm run build` verdes (bundle `index-BZC-Hzgg.js`).
+- **Migration**: `npx prisma migrate deploy` aplicou `20261201205500_aprendizado_ia` (5 migrations no total), com backup lógico prévio em `tmp/backup-pre-aprendizado-2026-12-01T23-50-26-239Z.json` (6 leads, 31 mensagens, 2 `ai_knowledge`, 0 memórias).
+- **Pegadinha de build neste ambiente**: `vite build` falhou com `[vite:esbuild-transpile] remove ...: Access is denied` no `%TEMP%` do sistema. Funcionou apontando o TMP para o workspace: `$env:TMP="$PWD\tmp"; $env:TEMP=$env:TMP; npm run build`.
+
+#### 14.4 Incidente de execução (limpeza de DevLogs)
+A primeira execução do E2E apagou, além dos 3 DevLogs criados pelo teste, **3 DevLogs antigos** (o filtro por metadado não tinha recorte temporal). Dois foram restaurados do backup lógico com `tmp/restore-devlogs.mjs`; **1 log mais antigo que a janela dos 2.000 registros do backup não pôde ser recuperado** (impacto restrito ao histórico da Área Dev, sem dado de negócio). O script foi corrigido para só apagar `createdAt >= startedAt` e o baseline passou a fechar exatamente.
+
+#### 14.5 Pendências ou próximos passos
+1. **Fatia C (importação)**: parser Android/iOS/multilinha, chunks de ~150 mensagens, candidatos `PENDING` + revisão/aplicar. As tabelas e o `importId` já existem.
+2. **Fatia D**: `conflictWith` (contradição) na revisão, dedupe dentro do reduce e métricas de qualidade.
+3. **Migrar `ai_knowledge` legado** para o playbook e remover a seção "(legado)" do prompt.
+4. **UI de origem**: `sourceLeadId`/`sourceMessageId` já vêm na API; a tela ainda não abre o lead/mensagem de origem.
+5. **Retenção/limpeza**: itens `ARCHIVED` ficam para sempre; decidir expurgo (junto da Onda 3).
+6. **Playground**: o simulador da Linguagem da IA usa o mesmo prompt, então já sente o playbook — vale exibir no simulador quais aprendizados entraram (`learningsUsed`).

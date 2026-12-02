@@ -7,6 +7,11 @@ import {
   LeadStage,
   AIConfig,
   AIKnowledgeItem,
+  AILearning,
+  LearningFeedbackResult,
+  LearningKind,
+  LearningSource,
+  LearningStatus,
   QuickReply,
   DevLogItem,
   DevLogSummary,
@@ -502,6 +507,96 @@ export const apiService = {
     } catch {
       return false;
     }
+  },
+
+  // ----------------------------------------------------------------
+  // Aprendizado da IA (playbook da loja) — Fase 16 / fatias A + B
+  // ----------------------------------------------------------------
+  /** Lista o playbook da loja (todos os status por padrão; a tela agrupa por tipo). */
+  async getLearnings(
+    filters: { status?: LearningStatus; kind?: LearningKind } = {},
+  ): Promise<AILearning[] | null> {
+    try {
+      const query = new URLSearchParams();
+      if (filters.status) query.set('status', filters.status);
+      if (filters.kind) query.set('kind', filters.kind);
+      const suffix = query.toString() ? `?${query.toString()}` : '';
+
+      const res = await fetch(`${API_BASE}/learnings${suffix}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  },
+
+  /** Cria um aprendizado manual — entra ativo no prompt na hora. */
+  async createLearning(input: {
+    kind: LearningKind;
+    title: string;
+    content: string;
+    example?: string;
+  }): Promise<AILearning> {
+    const res = await fetch(`${API_BASE}/learnings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    return await res.json();
+  },
+
+  /** Edita texto/tipo/status (ativar ou arquivar) de um aprendizado. */
+  async updateLearning(
+    id: string,
+    changes: Partial<Pick<AILearning, 'kind' | 'title' | 'content' | 'example' | 'status'>>,
+  ): Promise<AILearning> {
+    const res = await fetch(`${API_BASE}/learnings/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes),
+    });
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    return await res.json();
+  },
+
+  /** Arquiva o aprendizado (mantém para auditoria). */
+  async archiveLearning(id: string): Promise<AILearning> {
+    const res = await fetch(`${API_BASE}/learnings/${id}`, { method: 'DELETE' });
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    const body = await res.json();
+    return body.learning as AILearning;
+  },
+
+  /** Remove de vez um aprendizado (usado em itens já arquivados). */
+  async removeLearning(id: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE}/learnings/${id}?hard=1`, { method: 'DELETE' });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Feedback de uma resposta da IA no chat.
+   * `positive` → 👍 "usar sempre" (cria FAQ); `negative` → ✏️ correção (exige `correctedText`).
+   */
+  async sendLearningFeedback(input: {
+    messageId: string;
+    leadId?: string;
+    rating: 'positive' | 'negative';
+    correctedText?: string;
+    rule?: string;
+    note?: string;
+  }): Promise<LearningFeedbackResult> {
+    const res = await fetch(`${API_BASE}/learnings/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    return await res.json();
   },
 
   // ----------------------------------------------------------------

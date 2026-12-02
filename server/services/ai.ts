@@ -7,6 +7,12 @@ import {
   refreshLeadMemoryIfDue,
   trimHistoryByBudget,
 } from './leadMemory.js';
+import {
+  buildPlaybookBlock,
+  loadActivePlaybook,
+  trackPlaybookUsage,
+  type PlaybookSelection,
+} from './learning.js';
 
 export interface ChatHistoryEntry {
   role: 'user' | 'assistant';
@@ -61,8 +67,20 @@ async function loadMemoryBlock(input: GenerateReplyInput): Promise<string | null
 }
 
 /**
+ * Playbook da loja: seleciona os aprendizados ativos que cabem no orçamento. Falha de banco
+ * nunca derruba a geração (a resposta segue só com o catálogo/configs).
+ */
+async function loadPlaybookSafely(storeId: string): Promise<PlaybookSelection> {
+  try {
+    return await loadActivePlaybook(storeId);
+  } catch {
+    return { items: [], tokensEstimate: 0, usedIds: [], omitted: 0 };
+  }
+}
+
+/**
  * Monta o system prompt a partir do banco (loja + catálogo + configs da IA +
- * respostas rápidas + base de conhecimento), chama a OpenAI e registra o
+ * respostas rápidas + base de conhecimento + playbook), chama a OpenAI e registra o
  * DevLog com tokens e latência.
  */
 export async function generateAIReply({
@@ -75,7 +93,7 @@ export async function generateAIReply({
 }: GenerateReplyInput): Promise<GenerateReplyResult> {
   const openai: OpenAI = getOpenAIClient();
 
-  const [store, products, quickReplies, aiConfig, knowledgeItems] = await Promise.all([
+  const [store, products, quickReplies, aiConfig, knowledgeItems, playbook] = await Promise.all([
     prisma.store.findUnique({ where: { id: storeId } }),
     prisma.product.findMany({
       where: { storeId, active: true, stock: { gt: 0 } },
@@ -91,6 +109,7 @@ export async function generateAIReply({
       orderBy: { createdAt: 'desc' },
       take: 20,
     }),
+    loadPlaybookSafely(storeId),
   ]);
 
   if (!store) {
@@ -129,6 +148,7 @@ export async function generateAIReply({
       content: qr.content,
     })),
     knowledgeItems.map((k) => `P: ${k.question} | R: ${k.answer}`),
+    buildPlaybookBlock(playbook),
   );
 
   const memoryEnabled = aiConfig?.memoryEnabled !== false;
@@ -180,10 +200,17 @@ export async function generateAIReply({
             historyTokensEstimate: trimmedHistory.tokens,
             historyTokenBudget: historyBudget,
             memoryUsed: Boolean(memoryBlock),
+            playbookItems: playbook.items.length,
+            playbookTokensEstimate: playbook.tokensEstimate,
+            playbookOmitted: playbook.omitted,
+            learningsUsed: playbook.usedIds.slice(0, 20),
           },
         },
       })
       .catch(() => {});
+
+    // Métrica de uso do playbook (assíncrona: nunca atrasa nem derruba a resposta).
+    trackPlaybookUsage(store.id, playbook.usedIds);
 
     return {
       response: responseText,

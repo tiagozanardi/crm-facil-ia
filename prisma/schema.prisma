@@ -48,6 +48,8 @@ model Store {
   conversations          Conversation[]
   aiConfig               AIConfig?
   aiKnowledge            AIKnowledge[]
+  aiLearnings            AILearning[]
+  knowledgeImports       KnowledgeImport[]
   leadMemories           LeadMemory[]
   quickReplies           QuickReply[]
   campaigns              FollowUpCampaign[]
@@ -162,6 +164,7 @@ model Lead {
   assignedTo      User?          @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
   conversation    Conversation?
   memory          LeadMemory?
+  learnings       AILearning[]
 
   @@index([storeId, stage])
   @@index([storeId, lastInteraction])
@@ -437,4 +440,88 @@ model DevLog {
   @@index([storeId, createdAt])
   @@index([storeId, level])
   @@map("dev_logs")
+}
+
+// ----------------------------------------------------
+// 11. APRENDIZADO DA IA (PLAYBOOK DA LOJA + FEEDBACK)
+// ----------------------------------------------------
+// Diferente de `lead_memories` (por lead) e de `ai_knowledge` (FAQ legado), o playbook é
+// conhecimento **global da loja**: regras do negócio, jeito de falar, CTAs, objeções e FAQs
+// aprovados pelo lojista. Entra no prompt de todas as gerações com prioridade e orçamento.
+enum LearningKind {
+  RULE       // regra do negócio: pagamento, Pix, entrega, retirada, troca, garantia
+  STYLE      // tom, gírias, regionalismos, cumprimentos, emojis, tamanho
+  CTA        // como chama para fechar, grupo VIP, loja física
+  FAQ        // pergunta frequente -> resposta aprovada
+  CORRECTION // correção de uma resposta errada
+  OBJECTION  // tratamento de objeção ("está caro", "vou pensar")
+}
+
+enum LearningSource {
+  UPLOAD   // importação de conversa (fatia C)
+  FEEDBACK // 👍/✏️ no chat
+  MANUAL   // cadastrado na tela "Aprendizados da IA"
+}
+
+enum LearningStatus {
+  PENDING  // aguardando revisão (importação)
+  ACTIVE   // vale no prompt
+  ARCHIVED // desativado, mantido para auditoria
+}
+
+model AILearning {
+  id              String          @id @default(cuid())
+  storeId         String
+  kind            LearningKind
+  title           String          // ex.: "Pix com 7% de desconto"
+  content         String          @db.Text // instrução clara: o que fazer
+  example         String?         @db.Text // pergunta -> resposta real (opcional)
+  source          LearningSource
+  status          LearningStatus  @default(PENDING)
+  dedupeKey       String?         // hash normalizado de kind+title+content
+  useCount        Int             @default(0)
+  lastUsedAt      DateTime?
+  sourceLeadId    String?         // feedback veio deste lead
+  sourceMessageId String?         // mensagem corrigida/elogiada
+  importId        String?         // lote de importação (fatia C)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  store           Store           @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  lead            Lead?           @relation(fields: [sourceLeadId], references: [id], onDelete: SetNull)
+  import          KnowledgeImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
+
+  @@unique([storeId, dedupeKey])
+  @@index([storeId, status, kind])
+  @@index([storeId, createdAt])
+  @@map("ai_learnings")
+}
+
+// Lote de importação de conversa (fatia C). A conversa bruta NÃO é retida (LGPD):
+// guarda-se apenas o hash do texto, contagens e os aprendizados extraídos.
+enum ImportStatus {
+  PARSING
+  REVIEW
+  APPLIED
+  FAILED
+}
+
+model KnowledgeImport {
+  id               String       @id @default(cuid())
+  storeId          String
+  fileName         String?
+  rawTextHash      String?      // SHA-256 do texto original; o texto NÃO é retido
+  ownerName        String?      // autor marcado como "loja" na conversa
+  messagesParsed   Int          @default(0)
+  learningsCreated Int          @default(0)
+  status           ImportStatus @default(PARSING)
+  error            String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  store            Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  learnings        AILearning[]
+
+  @@index([storeId, createdAt])
+  @@map("knowledge_imports")
 }

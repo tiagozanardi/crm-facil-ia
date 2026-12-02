@@ -87,6 +87,40 @@ export interface AIKnowledgeItem {
   source: 'humano_chat' | 'manual';
 }
 
+// ----------------------------------------------------------------
+// Aprendizado da IA (playbook da loja) — Fase 16 / fatias A + B
+// ----------------------------------------------------------------
+export type LearningKind = 'rule' | 'style' | 'cta' | 'faq' | 'correction' | 'objection';
+export type LearningSource = 'upload' | 'feedback' | 'manual';
+export type LearningStatus = 'pending' | 'active' | 'archived';
+
+export interface AILearning {
+  id: string;
+  kind: LearningKind;
+  title: string;
+  content: string;
+  example: string | null;
+  source: LearningSource;
+  status: LearningStatus;
+  /** Quantas vezes o item entrou no prompt da IA. */
+  useCount: number;
+  lastUsedAt: string | null;
+  sourceLeadId?: string | null;
+  sourceMessageId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Retorno de `POST /api/learnings/feedback` (👍/✏️ no chat). */
+export interface LearningFeedbackResult {
+  messageId: string;
+  rating: 'positive' | 'negative';
+  question: string | null;
+  isLearned: boolean;
+  learnings: AILearning[];
+  created: boolean[];
+}
+
 export interface AIConfig {
   tone: 'consultivo' | 'vendedor' | 'direto' | 'afetuoso';
   emojiIntensity: 'none' | 'moderate' | 'expressive';

@@ -22,14 +22,14 @@
 
 O CRM é **multi-tenant desde o nascimento**: existe uma loja (`stores`) e **todo dado de negócio aponta para ela** com a coluna `storeId`. Não existe tabela global de dados de cliente: se você esquecer o filtro `storeId`, vai misturar lojas. Hoje o projeto roda com uma loja piloto (`Malas SLZ`), mas o modelo já suporta N lojas.
 
-São **13 tabelas** agrupadas em 5 domínios:
+São **15 tabelas** agrupadas em 5 domínios:
 
 | Domínio | Tabelas | Para que serve |
 |---|---|---|
 | **Tenant & pessoas** | `stores`, `users` | Identidade da loja (cores, logo, WhatsApp) e atendentes |
 | **Catálogo** | `products` | Malas, mochilas e acessórios com preço, Pix, estoque e medidas ANAC |
 | **Atendimento** | `leads`, `conversations`, `messages`, `whatsapp_instances` | Funil de vendas, inbox do WhatsApp, histórico de mensagens e a instância conectada |
-| **Inteligência** | `ai_configs`, `ai_knowledge`, `lead_memories`, `quick_replies` | Como a IA fala, o que ela aprendeu, a memória de cada lead e os atalhos do atendente |
+| **Inteligência** | `ai_configs`, `ai_knowledge`, `lead_memories`, `ai_learnings`, `knowledge_imports`, `quick_replies` | Como a IA fala, o que ela aprendeu, a memória de cada lead, o playbook da loja e os atalhos do atendente |
 | **Operação** | `follow_up_campaigns`, `dev_logs` | Campanhas de follow-up e trilha técnica (tokens, erros, diagnóstico) |
 
 **Como o código acessa:** o backend Express (`server/`) usa o Prisma Client (`server/db.ts`, singleton). O frontend **nunca** fala com o banco direto — sempre pela API `/api/*`.
@@ -62,6 +62,9 @@ erDiagram
     STORES ||--o{ LEADS : "funil"
     STORES ||--o{ CONVERSATIONS : "inbox"
     STORES ||--o{ AI_KNOWLEDGE : "RAG"
+    STORES ||--o{ AI_LEARNINGS : "playbook"
+    STORES ||--o{ KNOWLEDGE_IMPORTS : "lotes de importação"
+    KNOWLEDGE_IMPORTS |o--o{ AI_LEARNINGS : "candidatos"
     STORES ||--o{ QUICK_REPLIES : "atalhos"
     STORES ||--o{ FOLLOW_UP_CAMPAIGNS : "campanhas"
     STORES ||--o{ DEV_LOGS : "logs técnicos"
@@ -69,6 +72,7 @@ erDiagram
     USERS |o--o{ LEADS : "assignedTo (opcional)"
 
     LEADS ||--|| CONVERSATIONS : "1 conversa por lead"
+    LEADS |o--o{ AI_LEARNINGS : "origem do feedback"
     CONVERSATIONS ||--o{ MESSAGES : "histórico"
 
     STORES {
@@ -109,9 +113,11 @@ erDiagram
 ```
 
 **Resumo das cardinalidades:**
-- `stores` 1 : N `users`, `products`, `leads`, `conversations`, `ai_knowledge`, `quick_replies`, `follow_up_campaigns`, `dev_logs`
+- `stores` 1 : N `users`, `products`, `leads`, `conversations`, `ai_knowledge`, `ai_learnings`, `knowledge_imports`, `quick_replies`, `follow_up_campaigns`, `dev_logs`
 - `stores` 1 : 1 `ai_configs` (`storeId` é **unique**)
 - `leads` 1 : 1 `conversations` (`conversations.leadId` é **unique**)
+- `leads` 1 : N `ai_learnings` (`sourceLeadId`, opcional — `SET NULL` ao apagar o lead)
+- `knowledge_imports` 1 : N `ai_learnings` (`importId`, opcional — fatia C)
 - `conversations` 1 : N `messages`
 - `users` 1 : N `leads` (`leads.assignedToId`, opcional)
 
@@ -129,9 +135,10 @@ Entender esta sequência resolve 80% das dúvidas sobre o banco:
 6. Quando o atendente ou a IA respondem:
    - a resposta vira outro registro em **`messages`** com `sender = 'AGENT'` ou `'AI'`;
    - se foi **humano**, a IA é pausada: `leads.aiStatus = PAUSED`, `pausedUntil = agora + stores.interventionPauseHours` (padrão 24h) — e o mesmo estado é espelhado em `conversations`.
-7. Para gerar a resposta da IA, o backend lê **`ai_configs`** (tom/emojis/gírias/CTA), **`products`** (só ativos com estoque), **`quick_replies`** e **`ai_knowledge`** (últimos 20 ensinamentos) e monta o prompt.
+7. Para gerar a resposta da IA, o backend lê **`ai_configs`** (tom/emojis/gírias/CTA), **`products`** (só ativos com estoque), **`quick_replies`**, os **`ai_learnings` ativos** (playbook, cortado por orçamento) e **`ai_knowledge`** (últimos 20 ensinamentos legados) e monta o prompt.
 8. Toda chamada de LLM grava um **`dev_logs`** com `level = 'AI_CALL'`, tokens e latência — é o que a Área Dev mostra.
-9. Quando o humano ensina a IA, nasce um **`ai_knowledge`** (`source = 'HUMANO_CHAT'`).
+9. Quando o humano ensina a IA pelo botão antigo, nasce um **`ai_knowledge`** (`source = 'HUMANO_CHAT'`).
+10. Quando o humano dá **👍/✏️** numa resposta da IA, nasce (ou é atualizado) um **`ai_learnings`** (`source = 'FEEDBACK'`) e a mensagem vira `isLearned = true`. Esse é o caminho recomendado a partir da Fase 16.
 
 ---
 
@@ -334,11 +341,13 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 
 ---
 
-### 5.8 `ai_knowledge` — o que a IA aprendeu (RAG)
+### 5.8 `ai_knowledge` — base de conhecimento antiga (FAQ legado)
 
-**Para que serve:** pares pergunta/resposta que o lojista ensina (pelo chat ou manualmente) e que entram no prompt como base de conhecimento.
+**Para que serve:** pares pergunta/resposta que o lojista ensina (pelo botão antigo no chat ou manualmente) e que entram no prompt como FAQ legado.
 **Quem escreve:** `POST /api/knowledge` (botão "Ensinar IA com esta resposta" e cadastro manual na tela de IA).
-**Quem lê:** `generateAIReply` (os **20 mais recentes**).
+**Quem lê:** `generateAIReply` (os **20 mais recentes**), no bloco `## BASE DE CONHECIMENTO DA LOJA (perguntas frequentes · legado)`.
+
+> **Caminho novo (Fase 16):** o playbook `ai_learnings` (seção 5.11.3) é o lugar recomendado para ensinar a IA — tem tipo, origem, revisão, dedupe e métrica de uso. Esta tabela continua funcionando e será migrada numa fatia futura; não a apague sem plano.
 
 | Coluna | Tipo | Nulo? | Padrão | Descrição |
 |---|---|:--:|---|---|
@@ -365,7 +374,7 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 | `id` | text | — | cuid | PK |
 | `storeId` | text | — | — | FK → `stores.id` (CASCADE). |
 | `title` | text | — | — | Título exibido no chip (ex.: "Medidas Padrão ANAC"). |
-| `shortcut` | text | — | — | Atalho normalizado pela API (`/bordo`, `/pagamento`). **Único por loja é validado na aplicação**, não no banco. |
+| `shortcut` | text | — | — | Atalho normalizado pela API (`/bordo`, `/pagamento`). **Único por loja é garantido pelo banco** (`unique (storeId, shortcut)`), com 409 amigável na API. |
 | `category` | text | — | `geral` | Texto livre validado pela API: `medidas`, `precos`, `envio`, `garantia`, `pagamento`, `geral`. **Não é enum no banco.** |
 | `content` | text | — | — | Texto que será inserido no chat. |
 | `createdAt` | timestamp | — | `now()` | Ordem dos chips no chat (mais antigos primeiro). |
@@ -418,10 +427,21 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 
 **Formatos de `metadata` em uso:**
 ```jsonc
-// Chamada de IA (sucesso)
-{ "model": "gpt-4o-mini", "source": "Playground IA", "tone": "consultivo", "emojiIntensity": "moderate", "finishReason": "stop" }
+// Chamada de IA (sucesso) — inclui memória do lead e playbook
+{
+  "model": "gpt-4o-mini", "source": "Chat do lead", "tone": "consultivo",
+  "emojiIntensity": "moderate", "finishReason": "stop",
+  "historyEntries": 8, "historyTokensEstimate": 640, "historyTokenBudget": 1800,
+  "memoryUsed": true,
+  "playbookItems": 3, "playbookTokensEstimate": 210, "playbookOmitted": 0,
+  "learningsUsed": ["cmx...", "cmx..."]
+}
 // Chamada de IA (erro)
 { "error": "...", "model": "gpt-4o-mini", "source": "Chat do lead" }
+// Memória do lead (resumo rolante)
+{ "kind": "lead-memory", "leadId": "cmw...", "summarizedMessages": 12, "facts": 6, "summaryChars": 540 }
+// Feedback no chat (👍/✏️)
+{ "kind": "learning-feedback", "rating": "negative", "leadId": "cmw...", "messageId": "cmw...", "learningIds": ["cmx..."], "created": 1, "updated": 0 }
 // Intervenção humana
 { "leadId": "cmw...", "conversationId": "cmw..." }
 // Diagnóstico da Área Dev
@@ -482,9 +502,68 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 
 ---
 
+### 5.11.3 `ai_learnings` — playbook da IA (conhecimento global da loja)
+
+**Para que serve:** guardar o que a loja ensinou à IA **para todas as conversas** — regras do negócio, jeito de falar, CTAs, tratamento de objeções, perguntas frequentes e correções. É diferente de `lead_memories` (por lead) e de `ai_knowledge` (FAQ legado, sem revisão/origem). Cada linha é um item revisável, com origem, status, dedupe e métrica de uso.
+**Quem escreve:** `server/services/learning.ts` via `POST/PATCH /api/learnings` (cadastro manual) e `POST /api/learnings/feedback` (👍/✏️ no chat). A importação de conversa (fatia C) criará itens `PENDING` com `source = 'UPLOAD'` e `importId`.
+**Quem lê:** `generateAIReply` (`loadActivePlaybook` + `buildPlaybookBlock` → bloco `## PLAYBOOK DA LOJA` no system prompt) e a tela "Aprendizados da IA".
+
+| Coluna | Tipo | Nulo? | Padrão | Descrição |
+|---|---|:--:|---|---|
+| `id` | text | — | cuid | PK |
+| `storeId` | text | — | — | FK → `stores.id` (CASCADE) — isolamento multi-tenant. |
+| `kind` | enum `LearningKind` | — | — | `RULE`, `STYLE`, `CTA`, `FAQ`, `CORRECTION`, `OBJECTION`. Define a seção e a prioridade no prompt. |
+| `title` | text | — | — | Título curto (≤120 chars). Ex.: "Pix com 7% de desconto". |
+| `content` | text | — | — | Instrução clara do que a IA deve fazer (≤2000 chars). É o texto que entra no prompt. |
+| `example` | text | sim | — | Pergunta → resposta real que originou o aprendizado (≤1200 chars). Ajuda o modelo sem virar conversa bruta. |
+| `source` | enum `LearningSource` | — | — | `FEEDBACK` (👍/✏️), `MANUAL` (tela) ou `UPLOAD` (importação, fatia C). |
+| `status` | enum `LearningStatus` | — | `PENDING` | `ACTIVE` (vale no prompt), `PENDING` (aguarda revisão) ou `ARCHIVED` (desativado, mantido para auditoria). Feedback e cadastro manual nascem `ACTIVE`. |
+| `dedupeKey` | text | sim | — | SHA-256 de `kind + título + conteúdo` normalizados (sem acento/caixa/pontuação). **Unique composta com `storeId`** impede duplicatas; o texto novo vence. |
+| `useCount` | integer | — | `0` | Quantas vezes o item entrou no prompt (incrementado de forma assíncrona). |
+| `lastUsedAt` | timestamp | sim | — | Última vez que entrou no prompt. |
+| `sourceLeadId` | text | sim | — | FK → `leads.id` (**SET NULL**) — lead cujo chat originou o feedback. |
+| `sourceMessageId` | text | sim | — | `messages.id` da resposta avaliada. **Sem FK de propósito:** a mensagem pode ser expurgada sem perder o aprendizado. |
+| `importId` | text | sim | — | FK → `knowledge_imports.id` (**SET NULL**) — lote de importação (fatia C). |
+| `createdAt` / `updatedAt` | timestamp | — | `now()` / Prisma | Auditoria e ordenação (mais recente primeiro dentro do tipo). |
+
+**Como entra no prompt:** bloco `## PLAYBOOK DA LOJA` depois do CTA e antes do catálogo. Prioridade: `CORRECTION → RULE → OBJECTION → CTA → FAQ → STYLE`; dentro do tipo, os mais recentes primeiro. O bloco inteiro é cortado em **~800 tokens** (`PLAYBOOK_TOKEN_BUDGET`, ~4 chars/token) e no máximo **40 itens**; o excedente fica fora até o lojista arquivar algo. O prompt instrui: regras do negócio vencem o estilo, nunca contradizer o catálogo e, se a conversa recente contradisser, confirmar com o cliente.
+**Limite por tipo:** no máximo **60 itens `ACTIVE`** por `kind` (a API responde 409 ao tentar criar o 61º). O `useCount`/`lastUsedAt` é atualizado por `trackPlaybookUsage` (assíncrono, nunca derruba a geração).
+**Feedback (`POST /api/learnings/feedback`):** resolve a mensagem (precisa ser `sender = AI`), pega a última mensagem `CLIENT` anterior como contexto e:
+- 👍 `positive` → cria/atualiza um `FAQ` com a resposta aprovada e `example = "Pergunta: ... / Resposta: ..."`;
+- 👎 `negative` → exige `correctedText` e cria um `CORRECTION` ("responda X, não diga Y"); se vier `rule`, cria também um `RULE` (dois itens no mesmo lote);
+- marca `messages.isLearned = true` e grava `DevLog` `INFO`/`CRM_WEBHOOK` com `metadata.kind = "learning-feedback"` (sem telefone nem texto bruto).
+**LGPD:** apagar a loja apaga o playbook (CASCADE); apagar o lead mantém o aprendizado, apenas zera `sourceLeadId` (SET NULL). Não se guarda a conversa bruta, só título/conteúdo/exemplo revisados.
+**Índices:** PK `id`; **unique** `(storeId, dedupeKey)` (dedupe e upsert); `(storeId, status, kind)` (consulta do prompt por tipo ativo); `(storeId, createdAt)` (lista da tela).
+
+---
+
+### 5.11.4 `knowledge_imports` — lotes de importação de conversa (fatia C)
+
+**Para que serve:** representar uma importação de conversa `.txt`/texto colado do WhatsApp, com o estado da revisão e as contagens. A **conversa bruta não é retida** (LGPD): guarda-se apenas o hash do texto, o nome do arquivo, o autor marcado como "loja" e quantas mensagens/aprendizados resultaram.
+**Quem escreve:** fatia C (`POST /api/learnings/import` e `apply`) — **ainda não implementado**.
+**Quem lê:** futura tela de revisão de importação.
+
+| Coluna | Tipo | Nulo? | Padrão | Descrição |
+|---|---|:--:|---|---|
+| `id` | text | — | cuid | PK |
+| `storeId` | text | — | — | FK → `stores.id` (CASCADE). |
+| `fileName` | text | sim | — | Nome do arquivo enviado (só referência; o conteúdo não fica). |
+| `rawTextHash` | text | sim | — | SHA-256 do texto original — permite detectar reimportação sem armazenar a conversa. |
+| `ownerName` | text | sim | — | Autor (na conversa exportada) que representa a loja. Separa "loja" de "cliente". |
+| `messagesParsed` | integer | — | `0` | Quantas mensagens o parser reconheceu. |
+| `learningsCreated` | integer | — | `0` | Quantos candidatos foram gravados em `ai_learnings`. |
+| `status` | enum `ImportStatus` | — | `PARSING` | `PARSING`, `REVIEW`, `APPLIED`, `FAILED`. Nada entra no prompt antes de `APPLIED` + itens `ACTIVE`. |
+| `error` | text | sim | — | Motivo da falha (`FAILED`). |
+| `createdAt` / `updatedAt` | timestamp | — | `now()` / Prisma | Auditoria. |
+
+**Pegadinha:** a tabela já existe para a fatia C, mas **nenhuma rota a usa ainda** (ver seção 10). Não presuma importação funcionando.
+**Índices:** PK `id`; `(storeId, createdAt)` para listar os lotes da loja.
+
+---
+
 ### 5.12 Visão consolidada dos índices
 
-O banco tem **34 índices gerenciados pelo Prisma**: **13 chaves primárias** + **21 índices de busca/unicidade** (Fase 10, mais os da Onda 1 e da memória do lead). Ordem das colunas importa: um índice `(a, b)` atende consultas por `a` ou por `a + b`, mas **não** só por `b`.
+O banco tem **40 índices gerenciados pelo Prisma**: **15 chaves primárias** + **25 índices de busca/unicidade** (Fase 10, mais os da Onda 1, da memória do lead e do aprendizado da IA). Ordem das colunas importa: um índice `(a, b)` atende consultas por `a` ou por `a + b`, mas **não** só por `b`.
 
 | Índice | Tabela | Colunas | Por que existe |
 |---|---|---|---|
@@ -506,6 +585,10 @@ O banco tem **34 índices gerenciados pelo Prisma**: **13 chaves primárias** + 
 | `lead_memories_storeId_idx` | `lead_memories` | `storeId` | Limpeza/relatórios por loja |
 | `ai_configs_storeId_key` | `ai_configs` | `storeId` (unique) | 1 config por loja |
 | `ai_knowledge_storeId_createdAt_idx` | `ai_knowledge` | `storeId, createdAt` | 20 ensinamentos mais recentes |
+| `ai_learnings_storeId_dedupeKey_key` | `ai_learnings` | `storeId, dedupeKey` (unique) | Dedupe do playbook (upsert do feedback) |
+| `ai_learnings_storeId_status_kind_idx` | `ai_learnings` | `storeId, status, kind` | Seleção do prompt por tipo ativo |
+| `ai_learnings_storeId_createdAt_idx` | `ai_learnings` | `storeId, createdAt` | Lista da tela "Aprendizados da IA" |
+| `knowledge_imports_storeId_createdAt_idx` | `knowledge_imports` | `storeId, createdAt` | Listar lotes de importação (fatia C) |
 | `quick_replies_storeId_shortcut_key` | `quick_replies` | `storeId, shortcut` (unique) | Atalho único por loja |
 | `dev_logs_storeId_createdAt_idx` | `dev_logs` | `storeId, createdAt` | Lista e resumo de 30 dias |
 | `dev_logs_storeId_level_idx` | `dev_logs` | `storeId, level` | Filtro por nível na Área Dev |
@@ -542,6 +625,17 @@ Enums são tipos do Postgres. No banco ficam em **MAIÚSCULO**; a API converte p
 | `ProductCategory` | `BORDO` / `MEDIA_GRANDE` / `FRASQUEIRA` / `MOCHILA` / `ACESSORIOS` | Categorias do catálogo | `products.category` |
 | `MessageSender` | `CLIENT` / `AI` / `AGENT` | Quem enviou a mensagem | `messages.sender` |
 | `KnowledgeSource` | `HUMANO_CHAT` / `MANUAL` | Como o ensinamento foi criado | `ai_knowledge.source` |
+| `LearningKind` | `RULE` | Regra do negócio (Pix, entrega, troca, garantia) | `ai_learnings.kind` |
+| | `STYLE` | Tom, gírias, cumprimentos, tamanho da resposta | |
+| | `CTA` | Como chamar para fechar (grupo VIP, loja, Pix) | |
+| | `FAQ` | Pergunta frequente → resposta aprovada | |
+| | `CORRECTION` | Correção de uma resposta errada da IA | |
+| | `OBJECTION` | Tratamento de objeção ("está caro", "vou pensar") | |
+| `LearningSource` | `UPLOAD` / `FEEDBACK` / `MANUAL` | Importação de conversa / 👍✏️ no chat / cadastro na tela | `ai_learnings.source` |
+| `LearningStatus` | `PENDING` | Aguardando revisão (importação) | `ai_learnings.status` |
+| | `ACTIVE` | Vale no prompt | |
+| | `ARCHIVED` | Desativado, mantido para auditoria | |
+| `ImportStatus` | `PARSING` / `REVIEW` / `APPLIED` / `FAILED` | Estado do lote de importação (fatia C) | `knowledge_imports.status` |
 | `LogLevel` | `INFO` / `WARN` / `ERROR` / `AI_CALL` | Gravidade/tipo do evento técnico | `dev_logs.level` |
 | `ServiceName` | `EVOLUTION_API` / `OPENAI` / `GEMINI` / `CRM_WEBHOOK` / `TOKEN_BILLING` | Origem do evento | `dev_logs.service` |
 | `Role` | `ADMIN` / `SELLER` / `DEV` | Perfil do usuário | `users.role` |
@@ -669,14 +763,19 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 5. **Estágio e IA duplicados.** `leads` e `conversations` guardam `stage`/`aiStatus`/`pausedUntil`. Sempre atualize os dois (use `server/services/leadState.ts`).
 6. **`leads.unreadCount` só cresce.** O incremento acontece ao receber mensagem de cliente, mas nada decrementa. O badge da sidebar usa `messages.read`, não este campo. Se for implementar "marcar como lido", faça os dois.
 7. **`phone` é texto livre.** Existem `(98) 99123-4455`, `+55 98 ...` etc. Qualquer busca por telefone precisa normalizar (só dígitos).
-8. **Índices só funcionam se a consulta casar com o prefixo.** O banco tem 34 índices (ver 5.12), mas um índice `(storeId, stage)` não ajuda uma query ordenada só por `createdAt`. Antes de otimizar, rode `EXPLAIN (ANALYZE)` e veja se aparece `Index Scan`. Em tabelas de demonstração o planejador pode preferir `Seq Scan` por causa do volume — isso não significa que o índice está errado.
+8. **Índices só funcionam se a consulta casar com o prefixo.** O banco tem 40 índices (ver 5.12), mas um índice `(storeId, stage)` não ajuda uma query ordenada só por `createdAt`. Antes de otimizar, rode `EXPLAIN (ANALYZE)` e veja se aparece `Index Scan`. Em tabelas de demonstração o planejador pode preferir `Seq Scan` por causa do volume — isso não significa que o índice está errado.
 9. **RAG não é vetorial (ainda).** `ai_knowledge` entra no prompt por recência (20 últimos), não por similaridade. Ensinamentos antigos podem não ser usados. A memória do lead (`lead_memories`) é diferente: resumo rolante + fatos extraídos por LLM, também sem embeddings (ver 5.11.2).
 10. **Unicidade agora é garantida pelo banco.** `quick_replies` tem `@@unique([storeId, shortcut])`; a API ainda pré-checa para devolver mensagem amigável com o dono do atalho e converte violação `P2002` em **409**. Ao criar novas constraints únicas, cheque duplicatas antes e só então rode `prisma db push --accept-data-loss`.
 11. **`dev_logs` cresce para sempre.** Não há retenção; para relatórios, filtre por período. Futuro: apagar logs com mais de 90 dias.
 12. **`follow_up_campaigns` e `users.passwordHash` são preparação.** Não há scheduler nem autenticação ainda — não presuma que existem.
-13. **`isLearned` não é confiável hoje.** O ensinamento é criado em `ai_knowledge`, mas a mensagem não é marcada. Não use esse campo para métricas ainda.
+13. **`isLearned` agora é confiável no caminho novo.** 👍/✏️ no chat marca `messages.isLearned = true` junto com o `ai_learnings`. O botão legado "Ensinar IA com esta resposta" (que grava só em `ai_knowledge`) **continua sem marcar** — se for medir adoção, filtre pela origem `FEEDBACK`.
 14. **Multi-tenant sem auth.** `getDefaultStore()` resolve sempre a loja `malas-slz` (ou a primeira). Toda rota presume esse tenant — ao adicionar login, o `storeId` deve vir do usuário autenticado.
 15. **`$queryRaw` devolve `BigInt` e string.** `COUNT(*)` e `SUM(...)` chegam como `BigInt` (e quebram `JSON.stringify`); `numeric`/`ROUND(...)` chegam como string (ex.: `"2622"`). Converta com `Number(...)` ou trate no mapper.
+16. **`dedupeKey` é nullable, mas o app sempre preenche.** A unique é `(storeId, dedupeKey)`; no Postgres vários `NULL` convivem, então a garantia de dedupe só vale para linhas com hash. O serviço faz `findFirst` + `create/update` (não `upsert` composto) e trata `P2002` como corrida.
+17. **Arquivar ≠ excluir.** `DELETE /api/learnings/:id` **arquiva** (soft delete, mantém auditoria); `?hard=1` apaga de vez. Só itens `ACTIVE` entram no prompt — `PENDING` e `ARCHIVED` ficam de fora.
+18. **O playbook tem orçamento.** ~800 tokens e no máximo 40 itens no prompt (prioridade `CORRECTION → RULE → OBJECTION → CTA → FAQ → STYLE`). Uma loja com muitos itens pode ter um item ativo que "não aparece" na resposta: ele ficou fora do orçamento. `useCount`/`lastUsedAt` mostram o que realmente entrou.
+19. **A importação de conversa ainda não existe.** `knowledge_imports` está criada e vazia; as rotas `/api/learnings/import*` são da fatia C. Não presuma que importar `.txt` funciona.
+20. **Feedback só em resposta da IA.** `POST /api/learnings/feedback` valida `messages.sender = 'AI'` e o `storeId` da conversa; mensagem de cliente/atendente ou de outra loja devolve 400/404. O 👎 exige `correctedText`; sem ele, 400.
 
 ---
 
@@ -688,7 +787,8 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 | `users.role` | Sem controle de permissão por perfil |
 | `messages.mediaUrl` | Sem upload/render de mídia |
 | `messages.delivered` | Sem confirmação real de entrega |
-| `messages.isLearned` | Só seed; botão de ensinar não marca |
+| `messages.isLearned` | Usado pelo feedback novo (👍/✏️); o botão legado de ensinar ainda não marca |
+| `ai_learnings.importId`, `knowledge_imports` | Estrutura pronta para a fatia C (importação de conversa), sem rotas ainda |
 | `ai_configs.activeHoursStart/End`, `respondOffHours` | Salvos, mas o envio automático não respeita horário |
 | `follow_up_campaigns` | Tabela pronta, sem scheduler |
 | `dev_logs.level = 'WARN'` / `service = 'TOKEN_BILLING'` | Enums prontos, ainda não emitidos |
@@ -710,9 +810,11 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 | `ai_configs` | 1 |
 | `ai_knowledge` | 2 |
 | `lead_memories` | 0 |
+| `ai_learnings` | 0 |
+| `knowledge_imports` | 0 |
 | `quick_replies` | 5 |
 | `follow_up_campaigns` | 1 |
-| `dev_logs` | ~2.100 (30 dias, domínio real da Onda 1) |
+| `dev_logs` | ~5.180 (acumulado da Onda 1 + validações) |
 
 > Contagens de um banco de demonstração com a conversa de teste da Onda 1; não são valores esperados em produção.
 
@@ -726,9 +828,13 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 | **Lead** | Potencial cliente no funil (`leads`). |
 | **Conversa** | Inbox de WhatsApp de um lead (`conversations`, 1:1 com o lead). |
 | **Intervenção humana** | Atendente respondeu → IA pausada por `interventionPauseHours`. |
-| **RAG** | Base de conhecimento que alimenta o prompt (`ai_knowledge`). |
+| **RAG** | Base de conhecimento que alimenta o prompt (`ai_knowledge`, legado; o caminho novo é o playbook). |
+| **Playbook** | Conhecimento global da loja revisável (`ai_learnings`): regras, estilo, CTA, objeções, FAQ e correções. |
+| **Feedback** | 👍 "usar sempre" / ✏️ "corrigir" em uma resposta da IA; grava no playbook e marca `messages.isLearned`. |
+| **Dedupe key** | Hash normalizado de `kind + título + conteúdo`; unique por loja para não duplicar ensinamento. |
 | **Quick reply** | Resposta pronta/atalho do atendente (`quick_replies`). |
 | **Playground** | Tela "Linguagem da IA" onde o lojista testa a IA antes de valer no chat. |
 | **DevLog** | Evento técnico registrado para auditoria e billing (`dev_logs`). |
 | **Soft delete** | Desativar com `active = false` em vez de apagar. |
 | **Cuid** | Formato de ID gerado pelo Prisma (string ordenável). |
+
