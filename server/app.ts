@@ -17,6 +17,7 @@ import { devLogsRouter } from './routes/devLogs.js';
 import { whatsappRouter } from './routes/whatsapp.js';
 import { testModeRouter } from './routes/testMode.js';
 import { webhooksRouter } from './routes/webhooks.js';
+import { usersRouter } from './routes/users.js';
 
 export const app = express();
 
@@ -42,6 +43,7 @@ app.use('/api/webhooks', webhooksRouter);
 app.use('/api', requireAuth);
 
 app.use('/api/products', productsRouter);
+app.use('/api/users', usersRouter);
 app.use('/api/store', storeRouter);
 app.use('/api/ai', aiRouter);
 app.use('/api/leads', leadsRouter);

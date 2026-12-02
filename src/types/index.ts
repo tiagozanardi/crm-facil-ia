@@ -269,3 +269,17 @@ export interface AuthMe {
   user: AuthUser;
   store: AuthStore;
 }
+
+/** Usuário na tela "Equipe & Convites" (Fase 18). */
+export interface TeamUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  active: boolean;
+  avatarUrl: string | null;
+  /** `true` depois do primeiro login com Google. */
+  googleConnected: boolean;
+  lastLoginAt: string | null;
+  createdAt: string | null;
+}

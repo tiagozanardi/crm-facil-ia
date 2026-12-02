@@ -21,6 +21,8 @@ import {
   DevLogItem,
   DevLogSummary,
   AuthMe,
+  TeamUser,
+  UserRole,
 } from '../types';
 
 const API_BASE = '/api';
@@ -227,6 +229,54 @@ export const apiService = {
     } catch {
       // Sem rede o cookie expira sozinho; o AuthContext limpa o estado local de qualquer forma.
     }
+  },
+
+  // ----------------------------------------------------------------
+  // Equipe & Convites (Fase 18) — somente ADMIN
+  // ----------------------------------------------------------------
+  /** Lista os usuários da loja (inclui inativos). */
+  async getTeamUsers(): Promise<TeamUser[]> {
+    const res = await apiFetch(`${API_BASE}/users`);
+    if (!res.ok) {
+      const { message, code } = await parseErrorBody(res);
+      throw new ApiRequestError(message, res.status, code);
+    }
+    return await res.json();
+  },
+
+  /** Cria um convite (usuário ativo) por e-mail + nome + papel. */
+  async inviteTeamUser(input: {
+    name?: string;
+    email: string;
+    role: UserRole;
+  }): Promise<TeamUser> {
+    const res = await apiFetch(`${API_BASE}/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const { message, code } = await parseErrorBody(res);
+      throw new ApiRequestError(message, res.status, code);
+    }
+    return await res.json();
+  },
+
+  /** Edita nome/papel ou ativa/desativa um usuário. */
+  async updateTeamUser(
+    id: string,
+    changes: { name?: string; role?: UserRole; active?: boolean },
+  ): Promise<TeamUser> {
+    const res = await apiFetch(`${API_BASE}/users/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes),
+    });
+    if (!res.ok) {
+      const { message, code } = await parseErrorBody(res);
+      throw new ApiRequestError(message, res.status, code);
+    }
+    return await res.json();
   },
 
   // Health check

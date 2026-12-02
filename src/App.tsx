@@ -17,10 +17,11 @@ import { FollowUpView } from './views/FollowUpView';
 import { PostSaleView } from './views/PostSaleView';
 import { SettingsView } from './views/SettingsView';
 import { DevAdminView } from './views/DevAdminView';
+import { TeamView } from './views/TeamView';
 import { LoginView } from './views/LoginView';
 
 /** Telas de configuração/playbook: somente ADMIN. */
-const ADMIN_ONLY_VIEWS: ViewType[] = ['settings', 'ai_config', 'ai_learnings'];
+const ADMIN_ONLY_VIEWS: ViewType[] = ['settings', 'ai_config', 'ai_learnings', 'team'];
 
 const SplashScreen: React.FC = () => (
   <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center gap-4">
@@ -71,6 +72,8 @@ const MainContent: React.FC = () => {
         return canAdmin ? <AILanguageView /> : <DashboardView />;
       case 'ai_learnings':
         return canAdmin ? <AILearningsView /> : <DashboardView />;
+      case 'team':
+        return canAdmin ? <TeamView /> : <DashboardView />;
       case 'follow_up':
         return <FollowUpView />;
       case 'post_sale':

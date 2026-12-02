@@ -1,7 +1,7 @@
 # Feature Handoff: Autenticação com Google (login e proteção da API)
 - **Data**: 2026-12-02 (plano) · 2026-12-02 (implementação)
 - **Agente / Plataforma**: DeepSeek Harness
-- **Status**: 🟢 **Base implementada e validada** — sessão, middleware, proteção da API, tenant por sessão e papéis entregues. O **Client ID Web foi configurado no `.env` local em 2026-12-02** e o botão oficial do GIS foi validado em Chrome headless; faltam o **clique real de login (manual)** e a **mesma configuração na Vercel + Redeploy**. Detalhes na seção 15.
+- **Status**: ✅ **Concluído e validado em produção** (2026-12-02) — sessão, middleware, proteção da API, tenant por sessão e papéis entregues. O **Client ID Web** foi configurado no `.env` local e na **Vercel**, o **login real com o Gmail ADMIN** foi concluído (`googleId` + `lastLoginAt` gravados) e a produção foi validada por cookie assinado, CSRF e botão GIS. A gestão de usuários ganhou tela própria na **Fase 18** ([`18-gestao-de-usuarios-e-convites.md`](./18-gestao-de-usuarios-e-convites.md)). Detalhes na seção 15.
 
 ### 1. Objetivo da Feature
 Fechar a API e o painel para uso com **clientes reais**, com o menor atrito possível:
@@ -207,7 +207,7 @@ A API e o painel deixaram de ser abertos. Está tudo implementado e validado **s
 - Migration aditiva aplicada (`users.googleId/avatarUrl/lastLoginAt`), Prisma Client regenerado e seed de convites rodado.
 - Frontend com `AuthContext`, `LoginView` (GIS), gate no `App`, avatar/logout no Header e `api.ts` com `credentials: 'include'` + tratamento de 401/403.
 
-**Status do Client ID**: configurado no `.env` local em 2026-12-02 (`1095271829533-...apps.googleusercontent.com`) e o botão oficial do GIS renderiza sem erros em `http://localhost:3000` — a origem local está autorizada. O backend já responde **401 `INVALID_GOOGLE_TOKEN`** para um token falso (em vez de 503), provando que a validação está ativa. Faltam: (a) o **clique manual** com a conta ADMIN para confirmar o fluxo completo; (b) replicar `GOOGLE_CLIENT_ID`/`VITE_GOOGLE_CLIENT_ID`/`AUTH_SESSION_SECRET` na **Vercel** + Redeploy.
+**Status do Client ID**: configurado no `.env` local **e na Vercel** em 2026-12-02 (`1095271829533-...apps.googleusercontent.com`), com o botão oficial do GIS renderizando sem erros em `http://localhost:3000` e em `https://crm-facil-ia.vercel.app`. O backend responde **401 `INVALID_GOOGLE_TOKEN`** para token falso (em vez de 503). **Login real concluído**: o ADMIN `tiago.h.zanardi@gmail.com` entrou pelo Google em 02/12/2026 às 20:13 (local), com `users.googleId` e `lastLoginAt` gravados. Produção validada com cookie assinado local (mesmo `AUTH_SESSION_SECRET`), API fechada, CORS/CSRF e cookie `HttpOnly + Secure + SameSite=Lax`.
 
 #### 15.2 Arquivos criados ou modificados
 
@@ -283,6 +283,8 @@ A API e o painel deixaram de ser abertos. Está tudo implementado e validado **s
   - **isolamento entre lojas**: lista não vaza, PATCH de lead, leitura de conversa/memória e DELETE de produto de outra loja → 404; E2E de escrita com cookie assinado → 200; logout → 200 + `Set-Cookie` expirado; sem cookie depois → 401.
 - **UI headless (Chrome/CDP) → 20/20** (`tmp/auth-ui-check.mjs`, screenshots em `tmp/auth-ui-*.png`): ADMIN vê Dashboard/Configurações/Aprendizados/nome/papel; SELLER não vê Configurações/Aprendizados/Linguagem/Área Dev; sem sessão cai no LoginView com aviso de convite; layouts 1440 px e 390 px.
 - **Client ID configurado (2026-12-02)**: `POST /api/auth/google` com token falso → **401 `INVALID_GOOGLE_TOKEN`** (validação ativa, não mais 503); `tmp/google-button-check.mjs` confirmou `window.google.accounts.id`, iframe `accounts.google.com/gsi/button` com o `client_id` correto e **0 erros de console**; screenshot em `tmp/google-button-check.png`.
+- **Login real (2026-12-02 20:13)**: `tiago.h.zanardi@gmail.com` entrou pelo Google; `users.googleId = 111107445915149591570` e `lastLoginAt` gravados; Header com nome/avatar e sessão persistida.
+- **Produção validada (2026-12-02)**: `/api/health` 200 `connected`; `/api/auth/me` e `/api/leads` sem cookie → 401 `AUTH_REQUIRED`; webhook `GET` → 405 (público); **cookie assinado local → 200 ADMIN na Vercel** (mesmo `AUTH_SESSION_SECRET`); 6 leads; `/api/dev-logs` 200; logout com `HttpOnly + Secure + SameSite=Lax + Max-Age=0`; escrita com `Origin` maliciosa → 403 `ORIGIN_NOT_ALLOWED`; botão GIS renderizado em `https://crm-facil-ia.vercel.app` (0 erros de console).
 - **TypeScript/build**: `npx tsc -b`, `npx tsc -p tsconfig.server.json --noEmit` e `npm run build` verdes (bundle `index-CC5Sv6Ba.js`; build com `TMP` em `tmp/`).
 - **Baseline do banco**: 1 loja, 3 usuários, 6 leads, 6 conversas, 31 mensagens, 6 produtos, 5 respostas rápidas — fixtures de teste removidas.
 
@@ -299,7 +301,7 @@ A API e o painel deixaram de ser abertos. Está tudo implementado e validado **s
 5. Sem cookie, `/api/leads` responde **401** e a tela cai no login — comportamento esperado.
 6. Se quiser testar o login Google **antes** de produção: crie o Client ID, preencha `GOOGLE_CLIENT_ID` e `VITE_GOOGLE_CLIENT_ID` no `.env`, **reinicie** o backend (tsx não recarrega) e o Vite.
 
-#### 15.6 Como ativar o login real com Google (local já feito)
+#### 15.6 Como ativar o login real com Google (concluído em 2026-12-02)
 
 1. **Google Cloud** → projeto → *OAuth consent screen* (External/**Testing**, adicione os e-mails como test users) → *Credentials* → **OAuth client ID** → *Web application*. *(feito em 2026-12-02)*
    - **Authorized JavaScript origins**: `http://localhost:3000`, `http://127.0.0.1:3000` e `https://crm-facil-ia.vercel.app` (sem barra no final).
@@ -326,11 +328,9 @@ A API e o painel deixaram de ser abertos. Está tudo implementado e validado **s
 
 #### 15.7 Pendências e próximos passos
 
-1. **Login manual com Google + Vercel**: o Client ID já está no `.env` local e o botão GIS foi validado; falta clicar e entrar com `tiago.h.zanardi@gmail.com` e replicar as 3 variáveis na Vercel + Redeploy.
-2. **Rate limit por usuário/IP** — adiado para a Onda 3 (D8); hoje o convite limita o universo de usuários.
-3. **Revogação de sessão por dispositivo** (`sessionVersion` no JWT) — hoje desativar o usuário revoga, mas logout em outro dispositivo não. Onda 3.
-4. **UI de gestão de usuários/convites** — hoje é seed/DB (D10).
-5. **Múltiplas lojas por usuário** (`membership`) — o modelo continua 1 loja por usuário.
-6. **Preview deployments da Vercel**: se forem usados, cadastrar a origem em `CORS_ALLOWED_ORIGINS` e nas origens do Google.
-7. Se o piloto precisar que o **vendedor edite catálogo/estoque**, basta remover `requireRole(Role.ADMIN)` das rotas de produto/estoque e reexibir os controles (`canAdmin` no `ProductsView`).
-8. **Onda 2/S6** segue intocada (nenhuma mudança na auto-resposta geral).
+1. **Rate limit por usuário/IP** — adiado para a Onda 3 (D8); hoje o convite limita o universo de usuários.
+2. **Revogação de sessão por dispositivo** (`sessionVersion` no JWT) — hoje desativar o usuário revoga, mas logout em outro dispositivo não. Onda 3.
+3. **Múltiplas lojas por usuário** (`membership`) — o modelo continua 1 loja por usuário.
+4. **Preview deployments da Vercel**: se forem usados, cadastrar a origem em `CORS_ALLOWED_ORIGINS` e nas origens do Google.
+5. Se o piloto precisar que o **vendedor edite catálogo/estoque**, basta remover `requireRole(Role.ADMIN)` das rotas de produto/estoque e reexibir os controles (`canAdmin` no `ProductsView`).
+6. **Onda 2/S6** segue intocada (nenhuma mudança na auto-resposta geral).

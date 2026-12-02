@@ -13,6 +13,7 @@ import {
   Palette,
   Terminal,
   Package,
+  Users,
   X,
   ChevronRight,
 } from 'lucide-react';
@@ -52,6 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
     { id: 'ai_learnings', label: 'Aprendizados da IA', icon: Brain, adminOnly: true },
     { id: 'follow_up', label: 'Campanhas Follow-up', icon: Send },
     { id: 'post_sale', label: 'Pós-Venda & Retenção', icon: HeartHandshake },
+    { id: 'team', label: 'Equipe & Convites', icon: Users, adminOnly: true },
     { id: 'settings', label: 'Configurações & Cores', icon: Palette, adminOnly: true },
   ];
 

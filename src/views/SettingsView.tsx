@@ -15,11 +15,12 @@ import {
   Share2, 
   Save, 
   RefreshCw,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Users
 } from 'lucide-react';
 
 export const SettingsView: React.FC = () => {
-  const { storeSettings, updateStoreSettings, addNotification } = useCRM();
+  const { storeSettings, updateStoreSettings, addNotification, setCurrentView } = useCRM();
 
   const [name, setName] = useState(storeSettings.name);
   const [segment, setSegment] = useState(storeSettings.segment);
@@ -130,13 +131,25 @@ export const SettingsView: React.FC = () => {
           </p>
         </div>
 
-        <button 
-          onClick={handleSaveAll}
-          className="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-semibold hover:bg-brand-600 transition-colors flex items-center gap-2 shadow-xs"
-        >
-          <Save className="w-4 h-4" />
-          Salvar Todas as Configurações
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCurrentView('team')}
+            className="px-3 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 transition-colors flex items-center gap-2"
+            title="Convidar e gerenciar quem pode entrar no CRM"
+          >
+            <Users className="w-4 h-4 text-brand-500" />
+            Equipe & Convites
+          </button>
+
+          <button
+            onClick={handleSaveAll}
+            className="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-semibold hover:bg-brand-600 transition-colors flex items-center gap-2 shadow-xs"
+          >
+            <Save className="w-4 h-4" />
+            Salvar Todas as Configurações
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

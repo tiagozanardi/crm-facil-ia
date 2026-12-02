@@ -181,8 +181,8 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 ### 5.2 `users` — atendentes e administradores
 
 **Para que serve:** pessoas que operam o CRM (1 a 5 atendentes + admin/dev). É a lista de **convites** do login com Google.
-**Quem escreve:** seed (`npm run seed:auth`), o primeiro login (atualiza `googleId`/`avatarUrl`/`lastLoginAt`) e ajustes manuais de convite.
-**Importante:** desde a Fase 17 o login é **por convite**: o e-mail precisa existir aqui com `active = true`. O JWT da sessão guarda só o `id`; papel/loja/`active` são relidos do banco a cada request. `passwordHash` continua vazio (sem senha local).
+**Quem escreve:** a tela **Equipe & Convites** (`GET/POST/PATCH /api/users`, somente ADMIN — Fase 18), o seed (`npm run seed:auth`), o primeiro login (atualiza `googleId`/`avatarUrl`/`lastLoginAt`) e ajustes manuais de convite.
+**Importante:** desde a Fase 17 o login é **por convite**: o e-mail precisa existir aqui com `active = true`. O JWT da sessão guarda só o `id`; papel/loja/`active` são relidos do banco a cada request. `passwordHash` continua vazio (sem senha local). A gestão não apaga linhas: **desativar** (`active = false`) revoga a sessão na hora e preserva histórico/leads atribuídos.
 
 | Coluna | Tipo | Nulo? | Padrão | Descrição |
 |---|---|:--:|---|---|

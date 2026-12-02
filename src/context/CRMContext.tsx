@@ -85,6 +85,7 @@ export type ViewType =
   | 'products'
   | 'ai_config' 
   | 'ai_learnings'
+  | 'team'
   | 'follow_up' 
   | 'post_sale' 
   | 'settings' 
