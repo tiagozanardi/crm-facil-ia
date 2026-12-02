@@ -37,6 +37,9 @@ pnpm-debug.log*
 tmp/
 scratch/
 
+# Conversas reais exportadas do WhatsApp (dados de clientes — nunca versionar)
+exemplos_chat/
+
 # Infra gerada no servidor (nunca versionar segredos nem o Caddyfile renderizado)
 deploy/evolution/.env
 deploy/evolution/Caddyfile

@@ -121,6 +121,64 @@ export interface LearningFeedbackResult {
   created: boolean[];
 }
 
+// ----------------------------------------------------------------
+// Importação de conversas (Fase 16 / fatia C)
+// ----------------------------------------------------------------
+export interface ImportFileInput {
+  name: string;
+  text: string;
+}
+
+export interface ImportPreviewConversation {
+  fileName: string;
+  messages: number;
+  participants: Array<{ name: string; count: number }>;
+  detectedOwner: string | null;
+  /** `provided` = nome informado; `phone` = número da loja; `auto` = heurística. */
+  ownerSource: 'provided' | 'phone' | 'auto';
+}
+
+export interface ImportParseResult {
+  conversations: ImportPreviewConversation[];
+  authors: Array<{ name: string; count: number; files: string[] }>;
+  totals: {
+    files: number;
+    messages: number;
+    participants: number;
+    owners: string[];
+    ignoredMessages: number;
+  };
+  warnings: string[];
+}
+
+export interface KnowledgeImportBatch {
+  id: string;
+  status: 'parsing' | 'review' | 'applied' | 'failed';
+  fileName: string | null;
+  fileNames: string[];
+  ownerName: string | null;
+  ownerNames: string[];
+  conversationsParsed: number;
+  messagesParsed: number;
+  messagesIgnored: number;
+  learningsCreated: number;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LearningImportCreateResult {
+  batch: KnowledgeImportBatch;
+  candidates: AILearning[];
+  duplicates: Array<{ title: string; kind: LearningKind }>;
+}
+
+export interface LearningImportApplyResult {
+  batch: KnowledgeImportBatch;
+  approved: number;
+  archived: number;
+}
+
 export interface AIConfig {
   tone: 'consultivo' | 'vendedor' | 'direto' | 'afetuoso';
   emojiIntensity: 'none' | 'moderate' | 'expressive';

@@ -1,7 +1,7 @@
 # Feature Handoff: Aprendizado da IA com feedbacks e conversas importadas
-- **Data**: 2026-12-01
+- **Data**: 2026-12-02
 - **Agente / Plataforma**: DeepSeek Harness
-- **Status**: 🟡 **Parcial** — fatias **A + B entregues em 2026-12-01** (playbook da IA + feedback no chat); fatias **C (importação `.txt`) e D (contradição/métricas avançadas)** pendentes
+- **Status**: 🟡 **Parcial** — fatias **A, B e C entregues** (playbook + feedback no chat + importação de N conversas com revisão); resta a **fatia D** (contradição/qualidade)
 
 ### 1. Objetivo da Feature
 Fazer a IA **aprender de verdade com o lojista**, antes de ligar a resposta automática para todos os clientes (etapa 5 do roadmap). Duas entradas:
@@ -177,8 +177,8 @@ Todas as rotas seguem o padrão atual (Express + Prisma, sem auth por enquanto �
 |---|---|---|
 | **A** ✅ 2026-12-01 | Migration `AILearning` + serviço `server/services/learning.ts` (dedupe, seleção por orçamento) + CRUD `/api/learnings` + bloco no prompt + tela lista/edição + testes | Item criado manualmente entra no prompt; `tsc`/`build` verdes; teste de orçamento/seleção |
 | **B** ✅ 2026-12-01 | Feedback no chat: rotas + modal 👍/✏️ + `isLearned` + tela mostrando origem | 👎 com correção muda a próxima resposta; 👍 cria FAQ; testes com lead temporário e limpeza |
-| **C** ⏳ | Importação `.txt`/paste: parser, extração em chunks, revisão e `apply` | Conversa de 50+ mensagens gera ≥5 itens; rejeitados não entram; nada ativa sem aprovação |
-| **D** ⏳ | Contradição, dedupe no reduce, métricas (`useCount`, DevLog) e testes de regressão | Dedupe não duplica; conflito aparece na revisão; DevLog registra `learningsUsed` |
+| **C** ✅ 2026-12-01 | Importação `.txt`/paste: parser, extração em chunks, revisão e `apply` | Conversa de 50+ mensagens gera ≥5 itens; rejeitados não entram; nada ativa sem aprovação |
+| **D** ⏳ | Contradição (`conflictWith`), métricas de qualidade e testes de regressão | Dedupe não duplica; conflito aparece na revisão; exportação/relatório do playbook |
 
 > **Observação:** o `useCount`/`learningsUsed` do DevLog (previsto para a fatia D) já foi entregue junto da fatia A, porque o serviço de seleção precisava da métrica para validar o E2E. A fatia D fica com contradição/dedupe do importador.
 
@@ -201,15 +201,15 @@ Ordem recomendada: **A → B → C → D**. B entrega valor imediato e valida o 
 
 ### 12. Prompt para o próximo chat
 > Leia `AGENTS.md`, `HANDOFF.md`, `docs/features/15-memoria-do-lead.md` e
-> `docs/features/16-aprendizado-com-feedback.md` (este arquivo). As fatias **A e B já estão
-> entregues** (playbook + feedback no chat). Implemente a **fatia C** (importação de conversa
-> `.txt`/texto colado): parser Android/iOS/multilinha, extração em chunks com
-> `response_format: json_object`, candidatos `PENDING` ligados a `KnowledgeImport` e tela de
-> revisão/aplicar. Use as rotas e o modelo já criados (`ai_learnings`, `knowledge_imports`,
-> `learning.ts`), sem tocar na Onda 2/S6. Comece com backup lógico; a migration da fatia C é
-> **aditiva** (só se precisar de coluna nova). Valide com parser unitário + E2E de importação,
-> limpe o banco, rode `tsc`/`npm run build`, atualize dicionário e `HANDOFF.md` e faça commit
-> semântico + push. Permissão ampliada para Prisma/build/push.
+> `docs/features/16-aprendizado-com-feedback.md` (este arquivo). As fatias **A, B e C já estão
+> entregues** (playbook, feedback no chat e importação de N conversas com revisão). Implemente a
+> **fatia D**: contradição (`conflictWith` na extração/revisão, com escolha “manter antigo /
+> substituir”), métricas de qualidade do playbook (itens mais usados, taxa de correção) e testes
+> de regressão. Opcional: exportar/importar o playbook em JSON e mostrar no Playground quais
+> aprendizados entraram (`learningsUsed`). Não tocar na Onda 2/S6. Comece com backup lógico;
+> qualquer migration deve ser **aditiva**. Valide com testes + E2E, limpe o banco, rode
+> `tsc`/`npm run build`, atualize dicionário e `HANDOFF.md` e faça commit semântico + push.
+> Permissão ampliada para Prisma/build/push.
 
 ### 13. Fora de escopo (não fazer agora)
 - OCR/print/PDF; transcrição de áudio.
@@ -250,7 +250,7 @@ Ordem recomendada: **A → B → C → D**. B entrega valor imediato e valida o 
 - **Feedback só em resposta da IA** e `leadId` opcional validado contra a conversa (proteção contra troca de mensagem entre abas).
 - **Tela própria no menu** em vez de dentro de Configurações: é onde o lojista vai voltar para revisar o que ensinou; as duas telas têm atalho cruzado.
 - **Limite de 60 ativos por tipo** aplicado na criação (409 com mensagem amigável); a UI mostra o erro no toast.
-- **Importação sinalizada como próxima entrega** num aviso — sem botão morto nem endpoint prematuro.
+- **Importação sinalizada como próxima entrega na ocasião** (entregue depois na fatia C, ver seção 15) — sem botão morto nem endpoint prematuro.
 
 #### 14.3 Testes e validação
 - **`npx tsx tmp/learning-test.ts` → 61/61**: normalização/dedupe (acento/caixa/pontuação/kind), validação, prioridade, ordem por recência, orçamento (inclusive item gigante omitido), bloco de prompt, rascunhos 👍/👎 e integração real no banco (CRUD, dedupe, `useCount`, arquivamento, `isLearned`, isolamento por loja, limpeza).
@@ -263,9 +263,49 @@ Ordem recomendada: **A → B → C → D**. B entrega valor imediato e valida o 
 A primeira execução do E2E apagou, além dos 3 DevLogs criados pelo teste, **3 DevLogs antigos** (o filtro por metadado não tinha recorte temporal). Dois foram restaurados do backup lógico com `tmp/restore-devlogs.mjs`; **1 log mais antigo que a janela dos 2.000 registros do backup não pôde ser recuperado** (impacto restrito ao histórico da Área Dev, sem dado de negócio). O script foi corrigido para só apagar `createdAt >= startedAt` e o baseline passou a fechar exatamente.
 
 #### 14.5 Pendências ou próximos passos
-1. **Fatia C (importação)**: parser Android/iOS/multilinha, chunks de ~150 mensagens, candidatos `PENDING` + revisão/aplicar. As tabelas e o `importId` já existem.
-2. **Fatia D**: `conflictWith` (contradição) na revisão, dedupe dentro do reduce e métricas de qualidade.
-3. **Migrar `ai_knowledge` legado** para o playbook e remover a seção "(legado)" do prompt.
-4. **UI de origem**: `sourceLeadId`/`sourceMessageId` já vêm na API; a tela ainda não abre o lead/mensagem de origem.
-5. **Retenção/limpeza**: itens `ARCHIVED` ficam para sempre; decidir expurgo (junto da Onda 3).
-6. **Playground**: o simulador da Linguagem da IA usa o mesmo prompt, então já sente o playbook — vale exibir no simulador quais aprendizados entraram (`learningsUsed`).
+1. **Fatia D**: contradição (`conflictWith`) na revisão, métricas de qualidade do playbook e exportação/importação em JSON.
+2. **Migrar `ai_knowledge` legado** para o playbook e remover a seção "(legado)" do prompt.
+3. **UI de origem**: `sourceLeadId`/`sourceMessageId` já vêm na API; a tela ainda não abre o lead/mensagem de origem.
+4. **Retenção/limpeza**: itens `ARCHIVED` e lotes de importação ficam para sempre; decidir expurgo (junto da Onda 3).
+5. **Playground**: o simulador da Linguagem da IA usa o mesmo prompt, então já sente o playbook — vale exibir no simulador quais aprendizados entraram (`learningsUsed`).
+
+---
+
+### 15. Entrega da fatia C (2026-12-02) — importação de N conversas
+
+#### 15.1 Arquivos criados ou modificados
+- `prisma/schema.prisma`: `KnowledgeImport` ganhou `fileNames`, `ownerNames`, `conversationsParsed` e `messagesIgnored`.
+- `prisma/migrations/20261201223100_importacao_conversas/migration.sql` (**novo**): `ALTER TABLE` aditivo (4 colunas) aplicado com backup prévio.
+- `server/services/learningImport.ts` (**novo**): parser iOS/Android/multilinha/mídia/sistema, validação de lote, detecção global da loja, chunking, extração map/reduce com `gpt-4o-mini`, sanitização/PII, persistência de candidatos, `apply` e leitura do lote.
+- `server/routes/learnings.ts`: `POST /api/learnings/import/parse`, `POST /api/learnings/import`, `GET /api/learnings/import/:id` e `POST /api/learnings/import/:id/apply`.
+- `server/services/learning.ts`: `updateLearning` passou a checar a capacidade de 60 ativos ao ativar um item (não só ao trocar o tipo).
+- `src/components/LearningImportModal.tsx` (**novo**): wizard de 3 passos (arquivos/colar → confirmar loja → revisar candidatos com edição, aplicar/descartar).
+- `src/views/AILearningsView.tsx`: botão **Importar conversas** no cabeçalho e no estado vazio; recarrega o playbook após aplicar.
+- `src/types/index.ts` e `src/services/api.ts`: tipos e métodos do lote de importação.
+- `docs/database/dicionario-do-banco-de-dados.md`, `HANDOFF.md` e este arquivo.
+- `tmp/import-test.ts`, `tmp/import-e2e.ts`, `tmp/backup-pre-importacao-*.json` (descartáveis, gitignored).
+
+#### 15.2 Decisões técnicas tomadas
+- **Um lote por envio, N arquivos**: o lojista escolhe quantos `.txt` quiser (até 30) ou cola um texto; o upload é JSON com o texto lido no browser (`File.text()`), sem dependência de multipart.
+- **Detecção global da loja**: como o export vem da conta da loja, o autor da loja se repete em todas as conversas. A heurística ordena por **nº de arquivos → vocabulário de atendimento ponderado → volume de texto → nº de mensagens**; `ownerNames` informado e o número da loja têm prioridade. Isso evita o erro de escolher o cliente que fala mais (ex.: uma conversa de 169 mensagens).
+- **Parser tolerante**: iOS (`[data, hora] ~Nome: texto`), Android (`data, hora - Nome: texto`), linhas de continuação, `~`/LRM/BOM, mídia (`<anexado: ...>`, "Mídia oculta") e avisos de sistema (criptografia, entrou/saiu, mensagem apagada). Datas não são persistidas.
+- **Limites explícitos**: 30 arquivos, 1 MB/arquivo, 3 MB/lote, **1.200 mensagens** analisadas e 30 candidatos. O excedente de mensagens vira `messagesIgnored`; o wizard avisa antes de extrair.
+- **Extração em paralelo + redução**: 1 chamada por bloco de ~200 mensagens (paralelas) + 1 consolidação; payload do reduce é enxuto e os timeouts são 30s/20s. Se um bloco falha, os demais seguem; se a consolidação falha, os resultados parciais são unidos localmente. Medido: **~18s** para 5 conversas/374 mensagens.
+- **Revisão obrigatória**: candidatos nascem `PENDING` com `source = 'UPLOAD'` e `importId`; nada entra no prompt antes de `apply`. Duplicados (`dedupeKey` ativo/pendente) são ignorados e listados; um item arquivado igual volta para revisão em vez de duplicar. O `apply` confere a capacidade de 60 ativos/tipo **antes** e grava `ARCHIVED` nos não aprovados; reaplicar devolve 409.
+- **LGPD**: a conversa bruta não é gravada (apenas SHA-256 do lote); o prompt proíbe nomes/telefones/e-mails/CPF/CNPJ/chave Pix; a saída passa por filtro de PII e os nomes da loja são trocados por "a loja". A origem do lote é auditável por `KnowledgeImport`.
+- **UI em wizard**: passo 1 mostra os arquivos, passo 2 confirma a loja com os participantes detectados, passo 3 permite **marcar, editar título/conteúdo/exemplo** e aplicar ou descartar. O passo de pré-análise (`/import/parse`) não gasta IA.
+
+#### 15.3 Testes e validação
+- **`npx tsx tmp/import-test.ts` → 40/40**: parser iOS/Android/multilinha/mídia/sistema, validação de lote, detecção da loja (autor global, nome informado, telefone), chunks (200/bloco, teto de 1.200), sanitização/PII, apply/arquivamento/reapply e **exemplos reais** (`tmp/exemplos/chat1..5.txt`: 374 mensagens, 1 única loja "Thalita Zanardi|Arquiteta", 5 blocos).
+- **`npx tsx tmp/import-e2e.ts` → 38/38** (API local + OpenAI): pré-análise sem IA; importação de 3 conversas → lote `REVIEW`, candidatos `PENDING`/`UPLOAD`; pendentes fora da lista de ativos; `GET` do lote; apply de 2 (um com título editado) → ativos, resto arquivado, lote `APPLIED`; reapply 409; **a geração seguinte usou um aprendizado importado** (`learningsUsed` no `DevLog`) e respondeu com a regra do Pix; limpeza exata no baseline.
+- **UI**: wizard validado em Chrome headless (1440px) com arquivos injetados e API real — passos 1 e 2 com screenshots (`tmp/import-ui-*.png`); passo 3 coberto pelo E2E da API.
+- **TypeScript/build**: `tsc -b`, `tsc -p tsconfig.server.json --noEmit` e `npm run build` verdes (bundle `index-DMv1woxk.js`).
+- **Migration**: `20261201223100_importacao_conversas` aplicada com backup `tmp/backup-pre-importacao-2026-12-02T01-30-59-543Z.json`.
+
+#### 15.4 Pendências e observações
+1. **Contradição** entre um padrão importado e outro já ativo ainda não é destacada (fatia D); hoje o dedupe é por conteúdo normalizado exato, então paráfrases podem virar itens parecidos.
+2. **Tempo no limite da Vercel**: a extração levou ~18s para 5 conversas/374 mensagens; lotes no teto de 1.200 mensagens podem se aproximar dos 60s do plano Hobby. Se acontecer, reduzir o lote ou mover a extração para fila (S6).
+3. **`messagesIgnored`** conta só o excedente do teto; mídia/avisos ignorados pelo parser aparecem em `totals.ignoredMessages` na pré-análise.
+4. **Grupos**: conversas com mais de dois participantes tratam todos os não-loja como `CLIENTE`; não há suporte específico a grupos.
+5. **Mídia**: fotos/áudios não são analisados (apenas texto). OCR/transcrição continua fora de escopo.
+6. **Reimportar após descartar**: os itens arquivados com o mesmo conteúdo voltam para `PENDING` (reaproveita a linha), em vez de criar novos.

@@ -117,7 +117,7 @@ erDiagram
 - `stores` 1 : 1 `ai_configs` (`storeId` é **unique**)
 - `leads` 1 : 1 `conversations` (`conversations.leadId` é **unique**)
 - `leads` 1 : N `ai_learnings` (`sourceLeadId`, opcional — `SET NULL` ao apagar o lead)
-- `knowledge_imports` 1 : N `ai_learnings` (`importId`, opcional — fatia C)
+- `knowledge_imports` 1 : N `ai_learnings` (`importId`, opcional)
 - `conversations` 1 : N `messages`
 - `users` 1 : N `leads` (`leads.assignedToId`, opcional)
 
@@ -442,6 +442,12 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 { "kind": "lead-memory", "leadId": "cmw...", "summarizedMessages": 12, "facts": 6, "summaryChars": 540 }
 // Feedback no chat (👍/✏️)
 { "kind": "learning-feedback", "rating": "negative", "leadId": "cmw...", "messageId": "cmw...", "learningIds": ["cmx..."], "created": 1, "updated": 0 }
+// Importação de conversas (extração)
+{ "kind": "learning-import", "importId": "cmx...", "files": 5, "conversations": 5, "messagesParsed": 374,
+  "chunks": 5, "chunkLatenciesMs": [6574, 6357, 4414, 4756, 4207], "reduceLatencyMs": 6922,
+  "learnings": 12, "duplicates": 0, "extractionTokensIn": 10297, "extractionTokensOut": 2862 }
+// Importação aplicada (aprovação)
+{ "kind": "learning-import-apply", "importId": "cmx...", "approved": 2, "archived": 1 }
 // Intervenção humana
 { "leadId": "cmw...", "conversationId": "cmw..." }
 // Diagnóstico da Área Dev
@@ -505,7 +511,7 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 ### 5.11.3 `ai_learnings` — playbook da IA (conhecimento global da loja)
 
 **Para que serve:** guardar o que a loja ensinou à IA **para todas as conversas** — regras do negócio, jeito de falar, CTAs, tratamento de objeções, perguntas frequentes e correções. É diferente de `lead_memories` (por lead) e de `ai_knowledge` (FAQ legado, sem revisão/origem). Cada linha é um item revisável, com origem, status, dedupe e métrica de uso.
-**Quem escreve:** `server/services/learning.ts` via `POST/PATCH /api/learnings` (cadastro manual) e `POST /api/learnings/feedback` (👍/✏️ no chat). A importação de conversa (fatia C) criará itens `PENDING` com `source = 'UPLOAD'` e `importId`.
+**Quem escreve:** `server/services/learning.ts` via `POST/PATCH /api/learnings` (cadastro manual), `POST /api/learnings/feedback` (👍/✏️ no chat) e `server/services/learningImport.ts` via `POST /api/learnings/import` + `apply` (conversas importadas, `source = 'UPLOAD'` e `importId`).
 **Quem lê:** `generateAIReply` (`loadActivePlaybook` + `buildPlaybookBlock` → bloco `## PLAYBOOK DA LOJA` no system prompt) e a tela "Aprendizados da IA".
 
 | Coluna | Tipo | Nulo? | Padrão | Descrição |
@@ -516,14 +522,14 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 | `title` | text | — | — | Título curto (≤120 chars). Ex.: "Pix com 7% de desconto". |
 | `content` | text | — | — | Instrução clara do que a IA deve fazer (≤2000 chars). É o texto que entra no prompt. |
 | `example` | text | sim | — | Pergunta → resposta real que originou o aprendizado (≤1200 chars). Ajuda o modelo sem virar conversa bruta. |
-| `source` | enum `LearningSource` | — | — | `FEEDBACK` (👍/✏️), `MANUAL` (tela) ou `UPLOAD` (importação, fatia C). |
+| `source` | enum `LearningSource` | — | — | `FEEDBACK` (👍/✏️), `MANUAL` (tela) ou `UPLOAD` (conversas importadas). |
 | `status` | enum `LearningStatus` | — | `PENDING` | `ACTIVE` (vale no prompt), `PENDING` (aguarda revisão) ou `ARCHIVED` (desativado, mantido para auditoria). Feedback e cadastro manual nascem `ACTIVE`. |
 | `dedupeKey` | text | sim | — | SHA-256 de `kind + título + conteúdo` normalizados (sem acento/caixa/pontuação). **Unique composta com `storeId`** impede duplicatas; o texto novo vence. |
 | `useCount` | integer | — | `0` | Quantas vezes o item entrou no prompt (incrementado de forma assíncrona). |
 | `lastUsedAt` | timestamp | sim | — | Última vez que entrou no prompt. |
 | `sourceLeadId` | text | sim | — | FK → `leads.id` (**SET NULL**) — lead cujo chat originou o feedback. |
 | `sourceMessageId` | text | sim | — | `messages.id` da resposta avaliada. **Sem FK de propósito:** a mensagem pode ser expurgada sem perder o aprendizado. |
-| `importId` | text | sim | — | FK → `knowledge_imports.id` (**SET NULL**) — lote de importação (fatia C). |
+| `importId` | text | sim | — | FK → `knowledge_imports.id` (**SET NULL**) — lote de importação que originou o item. |
 | `createdAt` / `updatedAt` | timestamp | — | `now()` / Prisma | Auditoria e ordenação (mais recente primeiro dentro do tipo). |
 
 **Como entra no prompt:** bloco `## PLAYBOOK DA LOJA` depois do CTA e antes do catálogo. Prioridade: `CORRECTION → RULE → OBJECTION → CTA → FAQ → STYLE`; dentro do tipo, os mais recentes primeiro. O bloco inteiro é cortado em **~800 tokens** (`PLAYBOOK_TOKEN_BUDGET`, ~4 chars/token) e no máximo **40 itens**; o excedente fica fora até o lojista arquivar algo. O prompt instrui: regras do negócio vencem o estilo, nunca contradizer o catálogo e, se a conversa recente contradisser, confirmar com o cliente.
@@ -537,26 +543,34 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 
 ---
 
-### 5.11.4 `knowledge_imports` — lotes de importação de conversa (fatia C)
+### 5.11.4 `knowledge_imports` — lotes de importação de conversas
 
-**Para que serve:** representar uma importação de conversa `.txt`/texto colado do WhatsApp, com o estado da revisão e as contagens. A **conversa bruta não é retida** (LGPD): guarda-se apenas o hash do texto, o nome do arquivo, o autor marcado como "loja" e quantas mensagens/aprendizados resultaram.
-**Quem escreve:** fatia C (`POST /api/learnings/import` e `apply`) — **ainda não implementado**.
-**Quem lê:** futura tela de revisão de importação.
+**Para que serve:** representar uma importação de **N conversas** `.txt`/texto colado do WhatsApp, com o estado da revisão e as contagens. A **conversa bruta não é retida** (LGPD): guarda-se apenas o hash do texto concatenado, os nomes dos arquivos, os autores tratados como "loja" e quantas mensagens/aprendizados resultaram.
+**Quem escreve:** `server/services/learningImport.ts` via `POST /api/learnings/import` (cria em `PARSING`, extrai com IA e passa para `REVIEW`) e `POST /api/learnings/import/:id/apply` (vira `APPLIED`). `POST /api/learnings/import/parse` só pré-visualiza e **não grava** nada.
+**Quem lê:** `GET /api/learnings/import/:id` e o wizard "Importar conversas" da tela "Aprendizados da IA".
 
 | Coluna | Tipo | Nulo? | Padrão | Descrição |
 |---|---|:--:|---|---|
 | `id` | text | — | cuid | PK |
 | `storeId` | text | — | — | FK → `stores.id` (CASCADE). |
-| `fileName` | text | sim | — | Nome do arquivo enviado (só referência; o conteúdo não fica). |
-| `rawTextHash` | text | sim | — | SHA-256 do texto original — permite detectar reimportação sem armazenar a conversa. |
-| `ownerName` | text | sim | — | Autor (na conversa exportada) que representa a loja. Separa "loja" de "cliente". |
-| `messagesParsed` | integer | — | `0` | Quantas mensagens o parser reconheceu. |
-| `learningsCreated` | integer | — | `0` | Quantos candidatos foram gravados em `ai_learnings`. |
-| `status` | enum `ImportStatus` | — | `PARSING` | `PARSING`, `REVIEW`, `APPLIED`, `FAILED`. Nada entra no prompt antes de `APPLIED` + itens `ACTIVE`. |
-| `error` | text | sim | — | Motivo da falha (`FAILED`). |
+| `fileName` | text | sim | — | Primeiro arquivo do lote (referência curta). |
+| `fileNames` | text[] | — | `[]` | Todos os arquivos enviados no lote. |
+| `ownerName` | text | sim | — | Autor "loja" principal detectado (ou informado). |
+| `ownerNames` | text[] | — | `[]` | Todos os nomes tratados como loja no lote. |
+| `rawTextHash` | text | sim | — | SHA-256 do texto concatenado dos arquivos — permite detectar reimportação sem armazenar a conversa. |
+| `conversationsParsed` | integer | — | `0` | Quantas conversas (arquivos) entraram no lote. |
+| `messagesParsed` | integer | — | `0` | Mensagens de texto efetivamente analisadas (teto de 1.200 por lote). |
+| `messagesIgnored` | integer | — | `0` | Mensagens que ficaram de fora pelo teto de custo/tempo. |
+| `learningsCreated` | integer | — | `0` | Candidatos gravados em `ai_learnings` (depois do `apply`, vira o número de aprovados). |
+| `status` | enum `ImportStatus` | — | `PARSING` | `PARSING` → `REVIEW` → `APPLIED`; `FAILED` + `error` quando a extração falha. Nada entra no prompt antes de `APPLIED` + itens `ACTIVE`. |
+| `error` | text | sim | — | Motivo da falha (`FAILED`), sem conteúdo das conversas. |
 | `createdAt` / `updatedAt` | timestamp | — | `now()` / Prisma | Auditoria. |
 
-**Pegadinha:** a tabela já existe para a fatia C, mas **nenhuma rota a usa ainda** (ver seção 10). Não presuma importação funcionando.
+**Limites da API:** até **30 arquivos**, **1 MB por arquivo** e **3 MB de texto** por lote; no máximo **1.200 mensagens** analisadas (as primeiras) e **30 candidatos** por lote. O parser aceita iOS (`[dd/mm/aaaa, hh:mm:ss] Nome: texto`), Android (`dd/mm/aaaa, hh:mm - Nome: texto`) e linhas de continuação; ignora mídia (`<anexado: ...>`, "Mídia oculta" etc.) e avisos de sistema.
+**Detecção da loja:** usa `ownerNames` informado pelo lojista, depois o número da loja (`stores.whatsappNumber`) e, por fim, heurística global (autor presente em mais conversas, com mais vocabulário de atendimento e mais texto). O resultado é revisável antes da extração.
+**Extração:** 1 chamada ao `gpt-4o-mini` por bloco de ~200 mensagens (em paralelo) + 1 consolidação; timeout de 30s/20s por chamada. Se a consolidação falha, os resultados parciais são unidos localmente (fail-open). A conversa bruta só existe em memória durante a chamada.
+**Dedupe:** candidatos com `dedupeKey` já `ACTIVE`/`PENDING` são ignorados (contados como duplicados); um `ARCHIVED` com o mesmo conteúdo volta para `PENDING` e é reaproveitado.
+**LGPD:** apagar a loja apaga os lotes (CASCADE); `ai_learnings.importId` é `SET NULL` se o lote for apagado (os aprendizados ficam). Nunca se grava o texto original.
 **Índices:** PK `id`; `(storeId, createdAt)` para listar os lotes da loja.
 
 ---
@@ -588,7 +602,7 @@ O banco tem **40 índices gerenciados pelo Prisma**: **15 chaves primárias** + 
 | `ai_learnings_storeId_dedupeKey_key` | `ai_learnings` | `storeId, dedupeKey` (unique) | Dedupe do playbook (upsert do feedback) |
 | `ai_learnings_storeId_status_kind_idx` | `ai_learnings` | `storeId, status, kind` | Seleção do prompt por tipo ativo |
 | `ai_learnings_storeId_createdAt_idx` | `ai_learnings` | `storeId, createdAt` | Lista da tela "Aprendizados da IA" |
-| `knowledge_imports_storeId_createdAt_idx` | `knowledge_imports` | `storeId, createdAt` | Listar lotes de importação (fatia C) |
+| `knowledge_imports_storeId_createdAt_idx` | `knowledge_imports` | `storeId, createdAt` | Listar lotes de importação |
 | `quick_replies_storeId_shortcut_key` | `quick_replies` | `storeId, shortcut` (unique) | Atalho único por loja |
 | `dev_logs_storeId_createdAt_idx` | `dev_logs` | `storeId, createdAt` | Lista e resumo de 30 dias |
 | `dev_logs_storeId_level_idx` | `dev_logs` | `storeId, level` | Filtro por nível na Área Dev |
@@ -635,7 +649,7 @@ Enums são tipos do Postgres. No banco ficam em **MAIÚSCULO**; a API converte p
 | `LearningStatus` | `PENDING` | Aguardando revisão (importação) | `ai_learnings.status` |
 | | `ACTIVE` | Vale no prompt | |
 | | `ARCHIVED` | Desativado, mantido para auditoria | |
-| `ImportStatus` | `PARSING` / `REVIEW` / `APPLIED` / `FAILED` | Estado do lote de importação (fatia C) | `knowledge_imports.status` |
+| `ImportStatus` | `PARSING` / `REVIEW` / `APPLIED` / `FAILED` | Estado do lote de importação | `knowledge_imports.status` |
 | `LogLevel` | `INFO` / `WARN` / `ERROR` / `AI_CALL` | Gravidade/tipo do evento técnico | `dev_logs.level` |
 | `ServiceName` | `EVOLUTION_API` / `OPENAI` / `GEMINI` / `CRM_WEBHOOK` / `TOKEN_BILLING` | Origem do evento | `dev_logs.service` |
 | `Role` | `ADMIN` / `SELLER` / `DEV` | Perfil do usuário | `users.role` |
@@ -774,7 +788,7 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 16. **`dedupeKey` é nullable, mas o app sempre preenche.** A unique é `(storeId, dedupeKey)`; no Postgres vários `NULL` convivem, então a garantia de dedupe só vale para linhas com hash. O serviço faz `findFirst` + `create/update` (não `upsert` composto) e trata `P2002` como corrida.
 17. **Arquivar ≠ excluir.** `DELETE /api/learnings/:id` **arquiva** (soft delete, mantém auditoria); `?hard=1` apaga de vez. Só itens `ACTIVE` entram no prompt — `PENDING` e `ARCHIVED` ficam de fora.
 18. **O playbook tem orçamento.** ~800 tokens e no máximo 40 itens no prompt (prioridade `CORRECTION → RULE → OBJECTION → CTA → FAQ → STYLE`). Uma loja com muitos itens pode ter um item ativo que "não aparece" na resposta: ele ficou fora do orçamento. `useCount`/`lastUsedAt` mostram o que realmente entrou.
-19. **A importação de conversa ainda não existe.** `knowledge_imports` está criada e vazia; as rotas `/api/learnings/import*` são da fatia C. Não presuma que importar `.txt` funciona.
+19. **A importação tem limites e passa por revisão.** Um lote aceita até **30 arquivos**, **3 MB de texto** e analisa no máximo **1.200 mensagens** (as primeiras; o excedente vira `messagesIgnored`). A extração usa IA (1 chamada por ~200 mensagens + consolidação) e leva ~20 s para 5 conversas; nada entra no prompt até `apply` (candidatos `PENDING`).
 20. **Feedback só em resposta da IA.** `POST /api/learnings/feedback` valida `messages.sender = 'AI'` e o `storeId` da conversa; mensagem de cliente/atendente ou de outra loja devolve 400/404. O 👎 exige `correctedText`; sem ele, 400.
 
 ---
@@ -788,7 +802,7 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 | `messages.mediaUrl` | Sem upload/render de mídia |
 | `messages.delivered` | Sem confirmação real de entrega |
 | `messages.isLearned` | Usado pelo feedback novo (👍/✏️); o botão legado de ensinar ainda não marca |
-| `ai_learnings.importId`, `knowledge_imports` | Estrutura pronta para a fatia C (importação de conversa), sem rotas ainda |
+| `ai_learnings.importId`, `knowledge_imports` | Usados pela importação de conversas; lotes ficam vazios fora de importações |
 | `ai_configs.activeHoursStart/End`, `respondOffHours` | Salvos, mas o envio automático não respeita horário |
 | `follow_up_campaigns` | Tabela pronta, sem scheduler |
 | `dev_logs.level = 'WARN'` / `service = 'TOKEN_BILLING'` | Enums prontos, ainda não emitidos |
@@ -837,4 +851,5 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 | **DevLog** | Evento técnico registrado para auditoria e billing (`dev_logs`). |
 | **Soft delete** | Desativar com `active = false` em vez de apagar. |
 | **Cuid** | Formato de ID gerado pelo Prisma (string ordenável). |
+
 

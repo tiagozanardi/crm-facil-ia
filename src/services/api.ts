@@ -12,6 +12,11 @@ import {
   LearningKind,
   LearningSource,
   LearningStatus,
+  ImportFileInput,
+  ImportParseResult,
+  LearningImportApplyResult,
+  LearningImportCreateResult,
+  KnowledgeImportBatch,
   QuickReply,
   DevLogItem,
   DevLogSummary,
@@ -594,6 +599,58 @@ export const apiService = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    return await res.json();
+  },
+
+  // ----------------------------------------------------------------
+  // Importação de conversas do WhatsApp (Fase 16 / fatia C)
+  // ----------------------------------------------------------------
+  /** Analisa N conversas sem chamar IA: autores, contagens e loja detectada por arquivo. */
+  async parseLearningImport(files: ImportFileInput[]): Promise<ImportParseResult> {
+    const res = await fetch(`${API_BASE}/learnings/import/parse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files }),
+    });
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    return await res.json();
+  },
+
+  /** Envia N conversas e extrai padrões com IA (candidatos PENDING para revisão). */
+  async createLearningImport(
+    files: ImportFileInput[],
+    ownerNames: string[] = [],
+  ): Promise<LearningImportCreateResult> {
+    const res = await fetch(`${API_BASE}/learnings/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files, ownerNames }),
+    });
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    return await res.json();
+  },
+
+  /** Detalhe de um lote (para reabrir a revisão ou diagnosticar). */
+  async getLearningImport(
+    id: string,
+  ): Promise<{ batch: KnowledgeImportBatch; candidates: AILearning[] }> {
+    const res = await fetch(`${API_BASE}/learnings/import/${id}`);
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    return await res.json();
+  },
+
+  /** Aprova (ACTIVE) / arquiva o resto e marca o lote como aplicado. */
+  async applyLearningImport(
+    id: string,
+    approvedIds: string[],
+    edited?: Record<string, { title?: string; content?: string; example?: string | null }>,
+  ): Promise<LearningImportApplyResult> {
+    const res = await fetch(`${API_BASE}/learnings/import/${id}/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approvedIds, ...(edited ? { edited } : {}) }),
     });
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     return await res.json();

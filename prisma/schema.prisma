@@ -509,10 +509,14 @@ enum ImportStatus {
 model KnowledgeImport {
   id               String       @id @default(cuid())
   storeId          String
-  fileName         String?
+  fileName         String?      // primeiro arquivo (compatibilidade/lista)
+  fileNames        String[]     @default([]) // todos os arquivos do lote
+  ownerName        String?      // autor "loja" principal detectado
+  ownerNames       String[]     @default([]) // todos os nomes tratados como loja
   rawTextHash      String?      // SHA-256 do texto original; o texto NÃO é retido
-  ownerName        String?      // autor marcado como "loja" na conversa
+  conversationsParsed Int       @default(0) // quantas conversas (arquivos) entraram
   messagesParsed   Int          @default(0)
+  messagesIgnored  Int          @default(0) // excedente do limite de mensagens
   learningsCreated Int          @default(0)
   status           ImportStatus @default(PARSING)
   error            String?

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useCRM } from '../context/CRMContext';
 import { apiService } from '../services/api';
+import { LearningImportModal } from '../components/LearningImportModal';
 import {
   AILearning,
   LearningKind,
@@ -13,6 +14,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  FileUp,
   GraduationCap,
   Lightbulb,
   Loader2,
@@ -132,6 +134,7 @@ export const AILearningsView: React.FC = () => {
 
   const [deleting, setDeleting] = useState<AILearning | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const load = async (notifyOnError = false) => {
     setLoading(true);
@@ -288,8 +291,17 @@ export const AILearningsView: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setFormOpen((prev) => !prev)}
+            onClick={() => setImportOpen(true)}
             className="px-3.5 py-2 rounded-xl bg-brand-500 text-white text-xs font-bold hover:bg-brand-600 flex items-center gap-1.5 shadow-xs transition-colors"
+          >
+            <FileUp className="w-4 h-4" />
+            Importar conversas
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFormOpen((prev) => !prev)}
+            className="px-3 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 flex items-center gap-1.5 transition-colors"
           >
             <Plus className="w-4 h-4" />
             Novo aprendizado
@@ -307,13 +319,14 @@ export const AILearningsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Aviso: importação de conversa é a fatia C */}
+      {/* Dica: importação de conversas + feedback no chat */}
       <div className="flex items-start gap-2 text-[11px] text-sky-800 bg-sky-50 border border-sky-200 rounded-xl p-3">
         <GraduationCap className="w-4 h-4 mt-0.5 shrink-0 text-sky-600" />
         <span>
-          <strong>Dica:</strong> no chat, use <strong>👍 Usar sempre</strong> ou{' '}
-          <strong>✏️ Corrigir</strong> em qualquer resposta da IA — o aprendizado entra na hora.
-          A importação de conversa do WhatsApp chega na próxima entrega.
+          <strong>Duas formas de ensinar:</strong> importe várias conversas que deram certo em
+          <strong> Importar conversas</strong> (a IA extrai os padrões e você aprova), ou use{' '}
+          <strong>👍 Usar sempre</strong> / <strong>✏️ Corrigir</strong> em qualquer resposta da IA
+          no chat — o aprendizado entra na hora.
         </span>
       </div>
 
@@ -454,18 +467,28 @@ export const AILearningsView: React.FC = () => {
           </div>
           <h3 className="text-sm font-bold text-graphite-900">A IA ainda não aprendeu nada</h3>
           <p className="text-xs text-gray-500 max-w-md mx-auto">
-            Abra um chat e clique em <strong>👍 Usar sempre</strong> numa resposta boa, ou em{' '}
-            <strong>✏️ Corrigir</strong> quando a IA errar. Você também pode cadastrar uma regra
-            manualmente.
+            Importe conversas que deram certo (a IA extrai os padrões e você aprova), dê{' '}
+            <strong>👍 Usar sempre</strong> ou <strong>✏️ Corrigir</strong> numa resposta da IA no
+            chat, ou cadastre uma regra manualmente.
           </p>
-          <button
-            type="button"
-            onClick={() => setFormOpen(true)}
-            className="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-bold hover:bg-brand-600 inline-flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            Cadastrar o primeiro aprendizado
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-bold hover:bg-brand-600 inline-flex items-center gap-1.5"
+            >
+              <FileUp className="w-4 h-4" />
+              Importar conversas
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormOpen(true)}
+              className="px-4 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              Cadastrar manualmente
+            </button>
+          </div>
         </div>
       )}
 
@@ -774,6 +797,20 @@ export const AILearningsView: React.FC = () => {
           Correções e regras vencem o estilo quando houver conflito.
         </p>
       </div>
+
+      {/* Wizard de importação de conversas (fatia C) */}
+      <LearningImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={(approved) => {
+          addNotification(
+            approved > 0
+              ? `✨ ${approved} padrão(ões) importado(s)! A IA já usa nas próximas respostas.`
+              : 'Importação descartada: nenhum padrão entrou no playbook.',
+          );
+          void load(true);
+        }}
+      />
     </div>
   );
 };

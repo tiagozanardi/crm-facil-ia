@@ -572,8 +572,7 @@ export async function updateLearning(
 
   if (
     status === LearningStatus.ACTIVE &&
-    current.status !== LearningStatus.ACTIVE &&
-    current.kind !== kind
+    (current.status !== LearningStatus.ACTIVE || current.kind !== kind)
   ) {
     await assertKindCapacity(storeId, kind);
   }
