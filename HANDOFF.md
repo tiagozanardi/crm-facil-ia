@@ -272,4 +272,3 @@ Registro curto do que foi feito, para o próximo agente auditar sem precisar de 
 5. Só então divulgar o link novo e aposentar a Vercel.
 
 > O detalhamento do fluxo de auth está em [`docs/features/17-autenticacao-google.md`](./docs/features/17-autenticacao-google.md) (seção 15.8).
-
