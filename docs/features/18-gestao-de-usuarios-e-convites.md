@@ -52,9 +52,9 @@ Cobre: 401 sem cookie, 403 para SELLER, listagem sem `googleId/passwordHash`, co
 ```powershell
 npx tsx tmp/auth-ui-tokens.ts        # tokens de ADMIN e SELLER
 # Chrome com --remote-debugging-port=9447
-node tmp/team-ui-check.mjs           # 14 verificações
+node tmp/team-ui-check.mjs           # 18 verificações
 ```
-Cobre: menu/tela para ADMIN, métricas, lista com ADMIN, modal de convite, convite pela UI aparecendo na lista, e item oculto para SELLER. Screenshots em `tmp/team-*.png`.
+Cobre: menu/tela para ADMIN, métricas, lista com ADMIN, modal de convite, convite pela UI, **modal compartilhável (copiar/WhatsApp/e-mail)**, e item oculto para SELLER. Screenshots em `tmp/team-*.png`.
 
 **Manual**
 1. Entre como ADMIN.
@@ -67,9 +67,30 @@ Cobre: menu/tela para ADMIN, métricas, lista com ADMIN, modal de convite, convi
 **Produção (2026-12-02, deploy `13ab78e`)** — 12 asserções de API contra `https://crm-facil-ia.vercel.app`: ADMIN 200, anônimo 401, SELLER 403, convite 201, duplicado 409, PATCH de papel, desativação, `Origin` maliciosa 403; e 7 verificações de UI (menu/tela, lista com ADMIN, `Google vinculado`, 0 erros de console) com screenshot em `tmp/prod-team.png`. Banco restaurado com 3 usuários.
 
 ### 5. Pendências ou Próximos Passos
-1. **Envio de e-mail de convite** (SMTP/Resend) com link e instruções — hoje é manual.
+1. **Envio automático de e-mail de convite** (SMTP/Resend) — hoje o sistema gera a mensagem pronta para copiar/WhatsApp/e-mail (seção 6).
 2. **Exclusão/anonimização** de usuário (LGPD) — hoje só desativa.
 3. **Auditoria** de quem convidou/alterou quem (DevLog ou tabela de eventos).
 4. **Múltiplas lojas por usuário** (membership) — o modelo continua 1 loja por usuário.
 5. **Rate limit** e revogação de sessão por dispositivo (Onda 3).
 6. Se o time crescer além de 100 test users, **publicar o app Google** (com `openid/email/profile` não há revisão de escopos).
+
+
+---
+
+### 6. Convite compartilhável (2026-12-02)
+
+**Objetivo:** depois de criar o convite, gerar uma mensagem pronta com link/instruções e oferecer **copiar, WhatsApp e e-mail** — sem depender de provedor de e-mail.
+
+**Arquivos:** `src/views/TeamView.tsx` (botão **Enviar convite** por linha, modal, `navigator.clipboard`, `wa.me` e `mailto:`), `tmp/team-ui-check.mjs` (18 verificações), este documento e `HANDOFF.md`.
+
+**Decisões:**
+- Mensagem gerada no cliente com `window.location.origin` (localhost em dev, Vercel em produção), nome e e-mail do convidado.
+- **Sem token mágico**: o link é o app e a pessoa autentica com Google. Não cria sessão sem prova de identidade.
+- `mailto:` abre o cliente de e-mail do admin com assunto/corpo prontos; `wa.me` abre o WhatsApp com o texto; **Copiar mensagem** usa a Clipboard API.
+- Aviso explícito de **Test users** no modal (enquanto o app Google estiver em Testing).
+- O modal abre automaticamente após criar o convite e também pelo botão **Enviar convite** em cada linha ativa.
+- Sem backend novo e sem migration.
+
+**Validação:** `tmp/team-ui-check.mjs` **18/18** (modal, WhatsApp, e-mail, instrução de login), `tsc -b`/`npm run build` verdes; screenshot `tmp/team-invite-share.png`.
+
+**Pendências:** envio automático (Resend/SMTP) e, se desejado, link de aceite com token.

@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Loader2,
   Mail,
+  MessageCircle,
   Pencil,
   RefreshCw,
   ShieldCheck,
@@ -82,6 +83,8 @@ export const TeamView: React.FC = () => {
 
   const [deactivating, setDeactivating] = useState<TeamUser | null>(null);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const [shareUser, setShareUser] = useState<TeamUser | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
 
   const load = useCallback(
     async (silent = false) => {
@@ -146,8 +149,10 @@ export const TeamView: React.FC = () => {
       setInviteOpen(false);
       setInvite(EMPTY_INVITE);
       await load(true);
+      setShareUser(created);
+      setShareCopied(false);
       addNotification(
-        `Convite criado para ${created.email}. A pessoa já pode entrar com o Google.`,
+        `Convite criado para ${created.email}. Copie a mensagem e envie para a pessoa.`,
       );
     } catch (inviteFailure) {
       setInviteError(errorMessage(inviteFailure));
@@ -209,6 +214,42 @@ export const TeamView: React.FC = () => {
     } finally {
       setActionBusyId(null);
     }
+  };
+
+  const openShare = (target: TeamUser) => {
+    setShareUser(target);
+    setShareCopied(false);
+  };
+
+  const inviteMessage = shareUser
+    ? `Olá, ${shareUser.name}! 👋\n\nSeu acesso ao CRM Fácil da Malas SLZ está liberado.\n\nPara entrar:\n1. Abra ${window.location.origin}\n2. Clique em "Fazer Login com o Google"\n3. Use a conta ${shareUser.email}\n\nQualquer dúvida, é só me chamar.`
+    : '';
+
+  const copyInviteMessage = async () => {
+    if (!shareUser) return;
+    try {
+      await navigator.clipboard.writeText(inviteMessage);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2500);
+      addNotification('Mensagem copiada. Cole no WhatsApp ou no e-mail.');
+    } catch {
+      addNotification('⚠️ Não foi possível copiar. Selecione o texto e copie manualmente.');
+    }
+  };
+
+  const shareWhatsApp = () => {
+    window.open(
+      `https://wa.me/?text=${encodeURIComponent(inviteMessage)}`,
+      '_blank',
+      'noopener,noreferrer',
+    );
+  };
+
+  const shareEmail = () => {
+    if (!shareUser) return;
+    const subject = encodeURIComponent('Acesso ao CRM Fácil - Malas SLZ');
+    const body = encodeURIComponent(inviteMessage);
+    window.location.href = `mailto:${encodeURIComponent(shareUser.email)}?subject=${subject}&body=${body}`;
   };
 
   return (
@@ -454,6 +495,18 @@ export const TeamView: React.FC = () => {
 
                   {/* Ações */}
                   <div className="flex items-center gap-1.5 lg:justify-end shrink-0">
+                    {member.active && !isSelf && (
+                      <button
+                        type="button"
+                        onClick={() => openShare(member)}
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-brand-200 text-brand-700 text-[11px] font-semibold hover:bg-brand-50 flex items-center gap-1"
+                        title="Gerar mensagem de convite para WhatsApp/e-mail"
+                      >
+                        <Mail className="w-3 h-3" />
+                        Enviar convite
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => openEdit(member)}
@@ -818,6 +871,88 @@ export const TeamView: React.FC = () => {
                   <UserX className="w-3.5 h-3.5" />
                 )}
                 Desativar acesso
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Convite compartilhável (WhatsApp/e-mail) */}
+      {shareUser && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="share-title"
+            className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-gray-200"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <h3 id="share-title" className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                <Mail className="w-4 h-4 text-brand-500" />
+                Convite para {shareUser.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShareUser(null)}
+                className="p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+                aria-label="Fechar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-[11px] text-gray-500 mt-3">
+              O envio automático de e-mail ainda não está configurado. Copie a mensagem ou abra
+              direto no WhatsApp/e-mail — a pessoa entra com a conta Google dela.
+            </p>
+
+            <textarea
+              readOnly
+              value={inviteMessage}
+              rows={9}
+              onFocus={(event) => event.currentTarget.select()}
+              className="mt-3 w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-[11px] leading-relaxed text-gray-700 resize-none focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+            />
+
+            <div className="mt-2 flex items-start gap-1.5 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+              <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+              <span>
+                Enquanto o app Google estiver em <strong>Testing</strong>, adicione{' '}
+                <strong>{shareUser.email}</strong> em <strong>Test users</strong>; senão o Google
+                bloqueia o login antes de chegar ao CRM.
+              </span>
+            </div>
+
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShareUser(null)}
+                className="px-3 py-2 rounded-lg bg-gray-100 text-gray-700 text-xs font-semibold hover:bg-gray-200"
+              >
+                Fechar
+              </button>
+              <button
+                type="button"
+                onClick={shareEmail}
+                className="px-3 py-2 rounded-lg bg-white border border-gray-200 text-gray-700 text-xs font-semibold hover:bg-gray-50 flex items-center gap-1.5"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                Abrir no e-mail
+              </button>
+              <button
+                type="button"
+                onClick={shareWhatsApp}
+                className="px-3 py-2 rounded-lg bg-white border border-emerald-200 text-emerald-700 text-xs font-semibold hover:bg-emerald-50 flex items-center gap-1.5"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                Abrir no WhatsApp
+              </button>
+              <button
+                type="button"
+                onClick={() => void copyInviteMessage()}
+                className="px-4 py-2 rounded-lg bg-brand-500 text-white text-xs font-bold hover:bg-brand-600 flex items-center gap-1.5"
+              >
+                {shareCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {shareCopied ? 'Copiado' : 'Copiar mensagem'}
               </button>
             </div>
           </div>
