@@ -93,4 +93,6 @@ Cobre: menu/tela para ADMIN, métricas, lista com ADMIN, modal de convite, convi
 
 **Validação:** `tmp/team-ui-check.mjs` **18/18** (modal, WhatsApp, e-mail, instrução de login), `tsc -b`/`npm run build` verdes; screenshot `tmp/team-invite-share.png`.
 
+**Produção (deploy `8be425c`)**: modal compartilhável validado em `https://crm-facil-ia.vercel.app` com a conta real da Thalita — 9 verificações (menu, botão “Enviar convite”, modal, Copiar/WhatsApp/e-mail, e-mail e URL de produção na mensagem) e screenshot `tmp/thalita-invite.png`.
+
 **Pendências:** envio automático (Resend/SMTP) e, se desejado, link de aceite com token.
