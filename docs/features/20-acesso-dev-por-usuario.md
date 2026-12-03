@@ -58,6 +58,8 @@ Cobre: ADMIN principal vê Dev; SELLER não vê; **ADMIN sem devAccess** vê Con
 3. Tente `GET /api/dev-logs` com a sessão dela → **403 `FORBIDDEN_DEV_ACCESS`**.
 4. Entre com o dono técnico → Área Dev normal.
 
+**Produção (2026-12-02, deploy `2970e0d`)** — 11 asserções de API: dona `/auth/me` 200 `devAccess=false` e ADMIN; dono técnico `devAccess=true`; dona `/api/dev-logs` **403 `FORBIDDEN_DEV_ACCESS`**; dono 200; dona lê leads, gerencia equipe e configurações; dona não altera `devAccess` (403). UI: 6 verificações com a dona em `https://crm-facil-ia.vercel.app` (Configurações/Equipe/Aprendizados visíveis; Área Dev e botão Dev ocultos; 0 erros de console) — screenshot `tmp/prod-owner.png`.
+
 ### 5. Pendências ou Próximos Passos
 1. **Auditoria** de quem concedeu/revogou `devAccess` (DevLog ou tabela de eventos).
 2. Avaliar renomear o papel `DEV` para “Suporte técnico” na UI, se necessário.
