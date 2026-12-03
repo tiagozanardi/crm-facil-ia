@@ -87,6 +87,8 @@ async function main() {
       storeId: store.id,
       role: Role.ADMIN,
       active: true,
+      // O ADMIN principal (dono técnico) mantém a Área Dev.
+      devAccess: true,
     },
     create: {
       storeId: store.id,
@@ -94,6 +96,7 @@ async function main() {
       email: adminEmail,
       role: Role.ADMIN,
       active: true,
+      devAccess: true,
     },
   });
 

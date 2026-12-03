@@ -249,6 +249,7 @@ export const apiService = {
     name?: string;
     email: string;
     role: UserRole;
+    devAccess?: boolean;
   }): Promise<TeamUser> {
     const res = await apiFetch(`${API_BASE}/users`, {
       method: 'POST',
@@ -265,7 +266,7 @@ export const apiService = {
   /** Edita nome/papel ou ativa/desativa um usuário. */
   async updateTeamUser(
     id: string,
-    changes: { name?: string; role?: UserRole; active?: boolean },
+    changes: { name?: string; role?: UserRole; active?: boolean; devAccess?: boolean },
   ): Promise<TeamUser> {
     const res = await apiFetch(`${API_BASE}/users/${id}`, {
       method: 'PATCH',

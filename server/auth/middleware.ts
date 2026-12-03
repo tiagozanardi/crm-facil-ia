@@ -17,6 +17,8 @@ export interface AuthUser {
   role: Role;
   avatarUrl: string | null;
   storeId: string;
+  /** ADMIN com acesso a logs/diagnóstico de desenvolvedor. O papel DEV sempre tem. */
+  devAccess: boolean;
 }
 
 export interface AuthContext {
@@ -64,6 +66,7 @@ export async function requireAuth(
         avatarUrl: true,
         active: true,
         storeId: true,
+        devAccess: true,
         store: true,
       },
     });
@@ -89,6 +92,7 @@ export async function requireAuth(
         role: user.role,
         avatarUrl: user.avatarUrl ?? null,
         storeId: user.storeId,
+        devAccess: user.devAccess,
       },
       store: user.store,
     };
@@ -143,4 +147,38 @@ export function getAuth(req: Request): AuthContext {
     });
   }
   return req.auth;
+}
+
+/**
+ * Exige acesso à Área Dev (logs/diagnóstico).
+ * - `DEV` sempre pode.
+ * - `ADMIN` só pode com `devAccess = true` (o dono da loja fica sem os logs técnicos).
+ * - Demais papéis: 403 `FORBIDDEN_ROLE`.
+ */
+export function requireDevAccess(req: Request, res: Response, next: NextFunction): void {
+  const auth = req.auth;
+  if (!auth) {
+    unauthenticated(res, 'Não autenticado. Entre com sua conta Google.', 'AUTH_REQUIRED');
+    return;
+  }
+
+  const { role, devAccess } = auth.user;
+
+  if (role !== Role.ADMIN && role !== Role.DEV) {
+    res.status(403).json({
+      error: 'Seu perfil não tem permissão para esta ação.',
+      code: 'FORBIDDEN_ROLE',
+    });
+    return;
+  }
+
+  if (role === Role.ADMIN && !devAccess) {
+    res.status(403).json({
+      error: 'Seu perfil não tem acesso aos logs de desenvolvedor.',
+      code: 'FORBIDDEN_DEV_ACCESS',
+    });
+    return;
+  }
+
+  next();
 }

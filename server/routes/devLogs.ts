@@ -1,15 +1,15 @@
 import { Router } from 'express';
-import { LogLevel, Role, ServiceName } from '@prisma/client';
+import { LogLevel, ServiceName } from '@prisma/client';
 import { prisma } from '../db.js';
 import { getRequestStore } from '../helpers/tenant.js';
-import { requireRole } from '../auth/middleware.js';
+import { requireDevAccess } from '../auth/middleware.js';
 import { APP_TIME_ZONE } from '../helpers/mappers.js';
 import { assertApiKeyConfigured, generateDevDiagnosis, MissingApiKeyError } from '../services/ai.js';
 
 export const devLogsRouter = Router();
 
-// Área Dev: somente ADMIN e DEV (Fase 17). O backend nega; a UI só esconde.
-devLogsRouter.use(requireRole(Role.ADMIN, Role.DEV));
+// Área Dev: DEV sempre; ADMIN só com devAccess = true (Fase 19).
+devLogsRouter.use(requireDevAccess);
 
 // ------------------------------------------------------------
 // Mapeamento entre os enums do Prisma e os valores do frontend

@@ -56,6 +56,8 @@ function formatUser(user: User) {
     avatarUrl: user.avatarUrl ?? null,
     /** `true` depois do primeiro login com Google (googleId preenchido). */
     googleConnected: Boolean(user.googleId),
+    /** ADMIN com acesso aos logs de desenvolvedor (DEV tem por papel). */
+    devAccess: user.devAccess,
     lastLoginAt: formatDateTime(user.lastLoginAt),
     createdAt: formatDateTime(user.createdAt),
   };
@@ -101,7 +103,7 @@ usersRouter.get('/', async (req, res) => {
 // POST /api/users - convida (cria usuário ativo) por e-mail + nome + papel
 usersRouter.post('/', async (req, res) => {
   try {
-    const { store } = getAuth(req);
+    const { user: actor, store } = getAuth(req);
     const email = normalizeEmail(req.body?.email);
     const role = req.body?.role === undefined ? Role.SELLER : normalizeRole(req.body?.role);
     const name = normalizeName(req.body?.name) ?? (email ? displayNameFromEmail(email) : null);
@@ -117,6 +119,23 @@ usersRouter.post('/', async (req, res) => {
         error: 'Papel inválido. Use ADMIN, SELLER ou DEV.',
         code: 'INVALID_ROLE',
       });
+    }
+
+    let devAccess = false;
+    if (req.body?.devAccess !== undefined) {
+      if (typeof req.body.devAccess !== 'boolean') {
+        return res.status(400).json({
+          error: 'Campo "devAccess" deve ser booleano.',
+          code: 'INVALID_BODY',
+        });
+      }
+      if (!actor.devAccess) {
+        return res.status(403).json({
+          error: 'Só quem tem acesso aos logs de desenvolvedor pode alterar esse acesso.',
+          code: 'FORBIDDEN_DEV_ACCESS',
+        });
+      }
+      devAccess = req.body.devAccess;
     }
 
     const existing = await prisma.user.findFirst({
@@ -140,6 +159,7 @@ usersRouter.post('/', async (req, res) => {
         email,
         role,
         active: true,
+        devAccess: role === Role.ADMIN ? devAccess : false,
       },
     });
 
@@ -168,7 +188,7 @@ usersRouter.patch('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Usuário não encontrado.', code: 'USER_NOT_FOUND' });
     }
 
-    const data: { name?: string; role?: Role; active?: boolean } = {};
+    const data: { name?: string; role?: Role; active?: boolean; devAccess?: boolean } = {};
 
     if (body.name !== undefined) {
       const name = normalizeName(body.name);
@@ -199,6 +219,28 @@ usersRouter.patch('/:id', async (req, res) => {
       data.active = body.active;
     }
 
+    if (body.devAccess !== undefined) {
+      if (typeof body.devAccess !== 'boolean') {
+        return res.status(400).json({
+          error: 'Campo "devAccess" deve ser booleano.',
+          code: 'INVALID_BODY',
+        });
+      }
+      if (!actor.devAccess) {
+        return res.status(403).json({
+          error: 'Só quem tem acesso aos logs de desenvolvedor pode alterar esse acesso.',
+          code: 'FORBIDDEN_DEV_ACCESS',
+        });
+      }
+      data.devAccess = body.devAccess;
+    }
+
+    // Se deixar de ser ADMIN, perde a flag de logs (DEV continua com acesso por papel).
+    const nextRole = data.role ?? target.role;
+    if (nextRole !== Role.ADMIN) {
+      data.devAccess = false;
+    }
+
     if (Object.keys(data).length === 0) {
       return res.status(400).json({ error: 'Nenhum campo válido informado.', code: 'INVALID_BODY' });
     }
@@ -215,6 +257,12 @@ usersRouter.patch('/:id', async (req, res) => {
         return res.status(400).json({
           error: 'Você não pode alterar o seu próprio papel.',
           code: 'CANNOT_CHANGE_OWN_ROLE',
+        });
+      }
+      if (data.devAccess !== undefined && data.devAccess !== target.devAccess) {
+        return res.status(400).json({
+          error: 'Você não pode alterar o seu próprio acesso aos logs de desenvolvedor.',
+          code: 'CANNOT_CHANGE_OWN_DEV_ACCESS',
         });
       }
     }

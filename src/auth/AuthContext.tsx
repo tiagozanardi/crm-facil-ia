@@ -102,7 +102,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       refresh,
       hasRole,
       canAdmin: user?.role === 'ADMIN',
-      canDev: user?.role === 'ADMIN' || user?.role === 'DEV',
+      canDev:
+        user?.role === 'DEV' || (user?.role === 'ADMIN' && user?.devAccess === true),
     }),
     [user, store, loading, sessionExpired, loginWithGoogle, logout, refresh, hasRole],
   );

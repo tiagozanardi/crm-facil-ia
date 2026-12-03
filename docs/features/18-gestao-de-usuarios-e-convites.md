@@ -1,7 +1,7 @@
 # Feature Handoff: Gestão de Equipe & Convites
 - **Data**: 2026-12-02
 - **Agente / Plataforma**: DeepSeek Harness
-- **Status**: ✅ **Concluído**
+- **Status**: ✅ **Concluído** (complementado pela doc 20 — flag `devAccess`)
 
 ### 1. Objetivo da Feature
 Dar ao ADMIN uma forma simples de **convidar e gerenciar quem pode entrar no CRM**, sem terminal nem Prisma Studio. O login continua **por convite** (Fase 17): o e-mail precisa existir em `users` com `active = true`; a pessoa entra com a conta Google.
@@ -35,7 +35,8 @@ A tela permite:
   - ninguém **desativa a si mesmo** (`CANNOT_DEACTIVATE_SELF`);
   - a loja não pode ficar sem ADMIN ativo (`LAST_ADMIN`, defesa em profundidade).
 - **Duplicidade amigável**: e-mail já ativo → **409 `EMAIL_EXISTS`**; e-mail existente inativo → **409 `EMAIL_EXISTS_INACTIVE`** com instrução para ativar na lista.
-- **Sem migration**: a tabela `users` já tinha tudo (`name`, `email`, `role`, `active`, `googleId`, `lastLoginAt`).
+- **`devAccess` (doc 20)**: ADMIN pode ver tudo, menos a Área Dev, quando a flag está desligada. O checkbox “Acesso aos logs de desenvolvedor” só aparece para quem já tem a flag; conceder/revogar é exclusivo de ADMIN com `devAccess`, e ninguém altera a própria flag. Ver [`20-acesso-dev-por-usuario.md`](./20-acesso-dev-por-usuario.md).
+- **Sem migration na Fase 18**: a tabela `users` já tinha os campos; a coluna `devAccess` veio na migration aditiva da doc 20.
 - **Google continua sendo o provedor**: a tela não cria senha nem token; apenas libera o e-mail. `googleConnected` reflete `googleId != null`, e `lastLoginAt` é formatado no fuso `APP_TIME_ZONE`.
 - **UI**: item no menu + atalho em Configurações; SELLER/DEV não veem a tela (menu/rota/guarda) e o backend devolve 403 se tentarem a API.
 
@@ -43,7 +44,7 @@ A tela permite:
 
 **API (automatizado)**
 ```powershell
-npx tsx tmp/team-test.ts   # 38 asserções
+npx tsx tmp/team-test.ts   # 49 asserções
 ```
 Cobre: 401 sem cookie, 403 para SELLER, listagem sem `googleId/passwordHash`, convite válido/inválido/duplicado, e-mail inativo, edição de nome/papel, ativar/desativar, 404, auto-papel, auto-desativação e isolamento entre lojas.
 

@@ -82,6 +82,10 @@ model User {
   avatarUrl    String?
   lastLoginAt  DateTime?
 
+  // Área Dev (Fase 19): ADMIN sem esta flag vê tudo, menos logs/diagnóstico de desenvolvedor.
+  // O papel DEV sempre tem acesso; a flag só é considerada para ADMIN.
+  devAccess    Boolean   @default(false)
+
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 

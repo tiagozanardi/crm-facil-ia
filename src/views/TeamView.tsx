@@ -54,13 +54,16 @@ interface InviteForm {
   name: string;
   email: string;
   role: UserRole;
+  devAccess: boolean;
 }
 
-const EMPTY_INVITE: InviteForm = { name: '', email: '', role: 'SELLER' };
+const EMPTY_INVITE: InviteForm = { name: '', email: '', role: 'SELLER', devAccess: false };
 
 export const TeamView: React.FC = () => {
   const { user: me } = useAuth();
   const { addNotification } = useCRM();
+  /** Só quem já vê a Área Dev pode conceder esse acesso a outro usuário. */
+  const canManageDevAccess = me?.role === 'ADMIN' && me.devAccess === true;
 
   const [users, setUsers] = useState<TeamUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -136,6 +139,9 @@ export const TeamView: React.FC = () => {
         name: invite.name.trim() || undefined,
         email: invite.email.trim(),
         role: invite.role,
+        ...(canManageDevAccess && invite.role === 'ADMIN'
+          ? { devAccess: invite.devAccess }
+          : {}),
       });
       setInviteOpen(false);
       setInvite(EMPTY_INVITE);
@@ -152,7 +158,12 @@ export const TeamView: React.FC = () => {
 
   const openEdit = (target: TeamUser) => {
     setEditing(target);
-    setEditForm({ name: target.name, email: target.email, role: target.role });
+    setEditForm({
+      name: target.name,
+      email: target.email,
+      role: target.role,
+      devAccess: target.devAccess,
+    });
     setEditError(null);
   };
 
@@ -168,6 +179,9 @@ export const TeamView: React.FC = () => {
       const updated = await apiService.updateTeamUser(editing.id, {
         name: editForm.name.trim(),
         ...(isSelf ? {} : { role: editForm.role }),
+        ...(!isSelf && canManageDevAccess && editForm.role === 'ADMIN'
+          ? { devAccess: editForm.devAccess }
+          : {}),
       });
       setUsers((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       setEditing(null);
@@ -394,6 +408,15 @@ export const TeamView: React.FC = () => {
                       {role.label}
                     </span>
 
+                    {(member.role === 'DEV' || member.devAccess) && (
+                      <span
+                        className="px-2 py-0.5 rounded-full border text-[10px] font-bold bg-slate-100 text-slate-700 border-slate-200"
+                        title="Acesso aos logs e ao diagnóstico de desenvolvedor"
+                      >
+                        Logs Dev
+                      </span>
+                    )}
+
                     <span
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
                         member.active
@@ -550,9 +573,14 @@ export const TeamView: React.FC = () => {
                 <select
                   id="invite-role"
                   value={invite.role}
-                  onChange={(event) =>
-                    setInvite((prev) => ({ ...prev, role: event.target.value as UserRole }))
-                  }
+                  onChange={(event) => {
+                    const role = event.target.value as UserRole;
+                    setInvite((prev) => ({
+                      ...prev,
+                      role,
+                      devAccess: role === 'ADMIN' ? prev.devAccess : false,
+                    }));
+                  }}
                   className="w-full mt-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
                 >
                   <option value="SELLER">Vendedor — atendimento e produtos (leitura)</option>
@@ -560,6 +588,27 @@ export const TeamView: React.FC = () => {
                   <option value="ADMIN">Administrador — acesso total</option>
                 </select>
               </div>
+
+              {canManageDevAccess && invite.role === 'ADMIN' && (
+                <label className="flex items-start gap-2 rounded-lg border border-gray-200 bg-gray-50 p-2.5 text-[11px] text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={invite.devAccess}
+                    onChange={(event) =>
+                      setInvite((prev) => ({ ...prev, devAccess: event.target.checked }))
+                    }
+                    className="mt-0.5 h-3.5 w-3.5 accent-brand-500"
+                  />
+                  <span>
+                    <strong>Acesso aos logs de desenvolvedor</strong>
+                    <br />
+                    <span className="text-gray-500">
+                      Só marque para quem for dar suporte técnico. A pessoa verá a Área Dev
+                      (logs, diagnóstico e consumo de tokens).
+                    </span>
+                  </span>
+                </label>
+              )}
 
               {inviteError && (
                 <div className="flex items-start gap-2 text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5">
@@ -660,9 +709,14 @@ export const TeamView: React.FC = () => {
                   id="edit-role"
                   value={editForm.role}
                   disabled={editing.id === me?.id}
-                  onChange={(event) =>
-                    setEditForm((prev) => ({ ...prev, role: event.target.value as UserRole }))
-                  }
+                  onChange={(event) => {
+                    const role = event.target.value as UserRole;
+                    setEditForm((prev) => ({
+                      ...prev,
+                      role,
+                      devAccess: role === 'ADMIN' ? prev.devAccess : false,
+                    }));
+                  }}
                   className="w-full mt-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
                 >
                   <option value="SELLER">Vendedor</option>
@@ -671,10 +725,30 @@ export const TeamView: React.FC = () => {
                 </select>
                 {editing.id === me?.id && (
                   <p className="text-[10px] text-amber-700 mt-1">
-                    Você não pode alterar o seu próprio papel.
+                    Você não pode alterar o seu próprio papel nem o acesso aos logs de dev.
                   </p>
                 )}
               </div>
+
+              {canManageDevAccess && editing.id !== me?.id && editForm.role === 'ADMIN' && (
+                <label className="flex items-start gap-2 rounded-lg border border-gray-200 bg-gray-50 p-2.5 text-[11px] text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={editForm.devAccess}
+                    onChange={(event) =>
+                      setEditForm((prev) => ({ ...prev, devAccess: event.target.checked }))
+                    }
+                    className="mt-0.5 h-3.5 w-3.5 accent-brand-500"
+                  />
+                  <span>
+                    <strong>Acesso aos logs de desenvolvedor</strong>
+                    <br />
+                    <span className="text-gray-500">
+                      Desmarque para o ADMIN ver tudo, menos a Área Dev (ex.: dono da loja).
+                    </span>
+                  </span>
+                </label>
+              )}
 
               {editError && (
                 <div className="flex items-start gap-2 text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5">

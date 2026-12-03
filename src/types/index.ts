@@ -256,6 +256,8 @@ export interface AuthUser {
   email: string;
   role: UserRole;
   avatarUrl: string | null;
+  /** ADMIN com acesso à Área Dev (logs/diagnóstico). O papel DEV sempre tem. */
+  devAccess: boolean;
 }
 
 export interface AuthStore {
@@ -280,6 +282,8 @@ export interface TeamUser {
   avatarUrl: string | null;
   /** `true` depois do primeiro login com Google. */
   googleConnected: boolean;
+  /** ADMIN com acesso aos logs de desenvolvedor (DEV tem por papel). */
+  devAccess: boolean;
   lastLoginAt: string | null;
   createdAt: string | null;
 }

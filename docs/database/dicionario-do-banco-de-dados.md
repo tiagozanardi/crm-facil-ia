@@ -2,7 +2,7 @@
 
 > **Público-alvo:** desenvolvedor(a) júnior que acabou de receber acesso ao banco e nunca viu este projeto.
 > **Objetivo:** explicar, tabela por tabela, *o que é*, *para que serve*, *quem escreve/lê* e *as pegadinhas* de cada campo.
-> **Fonte da verdade:** `prisma/schema.prisma` (este documento foi conferido contra o banco real — **15 tabelas, 18 enums, 19 chaves estrangeiras, 187 colunas e 41 índices** gerenciados pelo Prisma; `_prisma_migrations` fica de fora dessas contagens).
+> **Fonte da verdade:** `prisma/schema.prisma` (este documento foi conferido contra o banco real — **15 tabelas, 18 enums, 19 chaves estrangeiras, 188 colunas e 41 índices** gerenciados pelo Prisma; `_prisma_migrations` fica de fora dessas contagens).
 > **Última atualização:** 2026-12-01 · **Banco:** PostgreSQL no Supabase · **ORM:** Prisma 6
 > **Onda 1 / Modo Teste:** `stores.testModeEnabled` e `stores.testModeNumbers` (migration `20261123120000_modo_teste_allowlist`) e as colunas de envio da Evolution em `messages`/`ai_configs` (migration `20261118153000_whatsapp_onda1`).
 > **Memória do lead (2026-12-01):** `lead_memories` + `ai_configs.memoryEnabled`/`historyTokenBudget` (migration `20261201190000_memoria_do_lead`).
@@ -191,8 +191,9 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 | `name` | text | — | — | Nome do atendente. |
 | `email` | text | — | — | **Unique** no banco; login futuro. |
 | `passwordHash` | text | sim | — | Hash da senha (vazio hoje; não usar em produção sem auth). |
-| `role` | enum `Role` | — | `SELLER` | `ADMIN` (tudo), `SELLER` (atendimento/produtos, sem configurações) ou `DEV` (logs/diagnóstico + leitura). Validado no backend por `requireRole`. |
+| `role` | enum `Role` | — | `SELLER` | `ADMIN` (tudo; Área Dev só com `devAccess`), `SELLER` (atendimento/produtos, sem configurações) ou `DEV` (logs/diagnóstico + leitura). Validado no backend por `requireRole`. |
 | `active` | boolean | — | `true` | Desativa sem apagar histórico. **Revoga a sessão na hora**: o middleware recarrega o usuário do banco a cada request. |
+| `devAccess` | boolean | — | `false` | Fase 17 (doc 20). Só é considerada para `ADMIN`: `true` libera `/api/dev-logs` e a Área Dev; `false` dá tudo, menos logs (ex.: dono da loja). O papel `DEV` tem acesso por definição. Só quem tem a flag pode conceder/revogar. |
 | `googleId` | text | sim | — | **Unique** (Fase 17). `sub` do ID token do Google; preenchido no primeiro login. Vários `NULL` convivem no Postgres. |
 | `avatarUrl` | text | sim | — | Foto do perfil Google, usada no Header. |
 | `lastLoginAt` | timestamp | sim | — | Último login bem-sucedido (auditoria). |
@@ -797,6 +798,7 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 21. **A sessão não é revogável por token.** O JWT dura 7 dias e não há `sessionVersion`: desativar o usuário bloqueia na hora (o banco é relido a cada request), mas deslogar em outro dispositivo não invalida o token antigo. Aceitável no piloto; resolver na Onda 3.
 22. **`users.googleId` é nullable e unique.** Vários `NULL` convivem, então usuários convidados que nunca logaram não colidem. O login grava o `sub` do Google; se a mesma conta Google já estiver vinculada a outro usuário, o `P2002` vira **409**.
 23. **`active` é checado em dois momentos.** O login recusa (403 `USER_INACTIVE`) e o middleware também — para não depender do token recém-emitido. Para convidar, crie/ative a linha em `users` (`npm run seed:auth` ou `INVITE_EMAILS`).
+24. **`devAccess` só vale para ADMIN.** `DEV` acessa logs por papel; `SELLER` nunca. ADMIN sem a flag recebe **403 `FORBIDDEN_DEV_ACCESS`** em `/api/dev-logs` e não vê o botão/menu/tela. Só ADMIN com a flag pode conceder/revogar, e ninguém altera a própria flag. Ao rebaixar um ADMIN, a flag é zerada.
 
 ---
 
@@ -823,7 +825,7 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 | Tabela | Registros |
 |---|---:|
 | `stores` | 1 |
-| `users` | 3 (1 ADMIN Google ativo + 2 convites antigos inativos) |
+| `users` | 5 (3 ADMIN — 1 com `devAccess`, 1 sem e 1 inativo — + 1 SELLER ativo + 1 SELLER inativo) |
 | `products` | 6 |
 | `leads` | 6 |
 | `conversations` | 6 |

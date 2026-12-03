@@ -31,7 +31,7 @@ import {
 
 export const authRouter = Router();
 
-type AuthUserRow = Pick<User, 'id' | 'name' | 'email' | 'role' | 'avatarUrl'>;
+type AuthUserRow = Pick<User, 'id' | 'name' | 'email' | 'role' | 'avatarUrl' | 'devAccess'>;
 
 function serializeAuth(user: AuthUserRow | User, store: Pick<Store, 'id' | 'name' | 'slug'>) {
   return {
@@ -41,6 +41,7 @@ function serializeAuth(user: AuthUserRow | User, store: Pick<Store, 'id' | 'name
       email: user.email,
       role: user.role,
       avatarUrl: user.avatarUrl ?? null,
+      devAccess: user.devAccess,
     },
     store: {
       id: store.id,

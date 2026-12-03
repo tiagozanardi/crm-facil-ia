@@ -31,7 +31,7 @@ Fechar a API e o painel para uso com **clientes reais**, com o menor atrito poss
 - **D2 — Login por convite** (recomendado): e-mail precisa existir em `users` com `active = true`. Sem cadastro aberto nesta fase. Rejeitar com 403 amigável.
 - **D3 — Sessão**: JWT HS256 (`jose`) em cookie `crm_session`, `httpOnly`, `SameSite=Lax`, `Secure` em produção, `Path=/`, 7 dias. **O middleware carrega o usuário do banco a cada request** (checa `active` e papel atuais), então desativar um usuário revoga o acesso imediatamente. Sem refresh token; expirou → login de novo.
 - **D4 — Tenant**: `users.storeId` (1 loja por usuário nesta fase). Middleware anexa `req.auth = { user, store }`; rotas usam `req.auth.store.id`. `getDefaultStore()` fica só para seeds/scripts.
-- **D5 — Papéis** (matriz na seção 6): `ADMIN` tudo; `SELLER` atendimento/produtos sem configurações, playbook, importação, conexão ou Dev; `DEV` logs/diagnóstico + leitura.
+- **D5 — Papéis** (matriz na seção 6): `ADMIN` tudo (a Área Dev depende da flag `devAccess`, doc 20); `SELLER` atendimento/produtos sem configurações, playbook, importação, conexão ou Dev; `DEV` logs/diagnóstico + leitura.
 - **D6 — Rotas públicas**: `/api/health`, `/api/auth/*`, `/api/webhooks/evolution` (segredo). Todo o resto exige sessão.
 - **D7 — CSRF/CORS**: cookie `SameSite=Lax` + checagem de `Origin` nas escritas; CORS restrito a `APP_PUBLIC_URL` e `http://localhost:3000` com `credentials: true` (sem `origin: true`).
 - **D8 — Rate limit**: adiado para a Onda 3. A autenticação já fecha o abuso anônimo; usuários são convidados. Registrar como pendência.
@@ -248,7 +248,7 @@ A API e o painel deixaram de ser abertos. Está tudo implementado e validado **s
 **Docs/testes**
 - `docs/database/dicionario-do-banco-de-dados.md`: `users` atualizado, contagens reais (15 tabelas, 18 enums, 19 FKs, 187 colunas, 41 índices), pegadinhas 12/14/21–23 e snapshot.
 - `HANDOFF.md` e este arquivo.
-- `tmp/auth-test.ts` (68 asserções), `tmp/auth-ui-check.mjs` (20 verificações), `tmp/backup-pre-auth-2026-12-02T21-56-48-059Z.json` (descartáveis/gitignored).
+- `tmp/auth-test.ts` (73 asserções), `tmp/auth-ui-check.mjs` (26 verificações), `tmp/backup-pre-auth-2026-12-02T21-56-48-059Z.json` (descartáveis/gitignored).
 
 #### 15.3 Decisões técnicas tomadas
 
@@ -258,7 +258,7 @@ A API e o painel deixaram de ser abertos. Está tudo implementado e validado **s
 - **Convite = linha em `users`**: não há cadastro aberto. O login normaliza o e-mail em minúsculo e busca case-insensitive, exigindo `active = true`.
 - **Tenant explícito**: `getRequestStore(req)` é a única fonte em rota autenticada. Updates por `id` passaram a usar o "extended where" do Prisma (`where: { id, storeId }`), que devolve `P2025` → **404** quando o registro é de outra loja — sem revelar existência.
 - **Papéis (matriz efetiva)**:
-  - `ADMIN`: tudo.
+  - `ADMIN`: tudo; a Área Dev só com `devAccess = true` (doc 20).
   - `SELLER`: leads/conversas (ler, responder, pausar/retomar IA, urgência, estágio), produtos/estoque **somente leitura**, feedback 👍/✏️ no chat, leitura de loja/ai-config/test-mode/status do WhatsApp.
   - `DEV`: leitura geral + `/api/dev-logs` e diagnóstico; sem escrita de configuração.
   - Escritas de produtos/estoque, loja, ai-config, test-mode, WhatsApp, knowledge, quick-replies, playbook e importação → **ADMIN**.
@@ -272,7 +272,7 @@ A API e o painel deixaram de ser abertos. Está tudo implementado e validado **s
 - **Backup lógico** antes da migration: `tmp/backup-pre-auth-2026-12-02T21-56-48-059Z.json` (1 loja, 2 usuários, 6 leads, 6 conversas, 31 mensagens, 6 produtos, 5 respostas rápidas, 1 instância WhatsApp).
 - **Migration**: `npx prisma migrate deploy` aplicou `20261202190000_auth_google` (7 migrations no total) e `npx prisma generate` regenerou o client.
 - **Seed**: `npm run seed:auth` → `tiago.h.zanardi@gmail.com` ADMIN ativo; `tiago@malasslz.com.br` e `mariana@malasslz.com.br` inativos (convite pendente).
-- **`npx tsx tmp/auth-test.ts` → 68/68**:
+- **`npx tsx tmp/auth-test.ts` → 73/73**:
   - sessão válida, adulterada, expirada, segredo errado e segredo ausente;
   - flags do cookie (`httpOnly`, `SameSite=Lax`, `Path=/`, 7 dias, `Secure` quando forçado);
   - 401 sem cookie/inválido/expirado, 403 para inativo e revogação imediata ao desativar;
@@ -281,7 +281,7 @@ A API e o painel deixaram de ser abertos. Está tudo implementado e validado **s
   - convite case-insensitive e e-mail não convidado → `null`;
   - CSRF com `Origin` maliciosa → 403 `ORIGIN_NOT_ALLOWED`;
   - **isolamento entre lojas**: lista não vaza, PATCH de lead, leitura de conversa/memória e DELETE de produto de outra loja → 404; E2E de escrita com cookie assinado → 200; logout → 200 + `Set-Cookie` expirado; sem cookie depois → 401.
-- **UI headless (Chrome/CDP) → 20/20** (`tmp/auth-ui-check.mjs`, screenshots em `tmp/auth-ui-*.png`): ADMIN vê Dashboard/Configurações/Aprendizados/nome/papel; SELLER não vê Configurações/Aprendizados/Linguagem/Área Dev; sem sessão cai no LoginView com aviso de convite; layouts 1440 px e 390 px.
+- **UI headless (Chrome/CDP) → 26/26** (`tmp/auth-ui-check.mjs`, screenshots em `tmp/auth-ui-*.png`): ADMIN vê Dashboard/Configurações/Aprendizados/nome/papel; SELLER não vê Configurações/Aprendizados/Linguagem/Área Dev; **ADMIN sem `devAccess` (dono da loja) vê Configurações/Equipe/Aprendizados, mas não vê Área Dev nem botão Dev**; sem sessão cai no LoginView com aviso de convite; layouts 1440 px e 390 px.
 - **Client ID configurado (2026-12-02)**: `POST /api/auth/google` com token falso → **401 `INVALID_GOOGLE_TOKEN`** (validação ativa, não mais 503); `tmp/google-button-check.mjs` confirmou `window.google.accounts.id`, iframe `accounts.google.com/gsi/button` com o `client_id` correto e **0 erros de console**; screenshot em `tmp/google-button-check.png`.
 - **Login real (2026-12-02 20:13)**: `tiago.h.zanardi@gmail.com` entrou pelo Google; `users.googleId = 111107445915149591570` e `lastLoginAt` gravados; Header com nome/avatar e sessão persistida.
 - **Produção validada (2026-12-02)**: `/api/health` 200 `connected`; `/api/auth/me` e `/api/leads` sem cookie → 401 `AUTH_REQUIRED`; webhook `GET` → 405 (público); **cookie assinado local → 200 ADMIN na Vercel** (mesmo `AUTH_SESSION_SECRET`); 6 leads; `/api/dev-logs` 200; logout com `HttpOnly + Secure + SameSite=Lax + Max-Age=0`; escrita com `Origin` maliciosa → 403 `ORIGIN_NOT_ALLOWED`; botão GIS renderizado em `https://crm-facil-ia.vercel.app` (0 erros de console).
