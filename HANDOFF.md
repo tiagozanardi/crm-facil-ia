@@ -1,6 +1,6 @@
 # PROJETO: CRM ÁGIL + IA (CLIENTE PILOTO: MALAS SLZ)
 > **Arquivo Central de Handoff & Estado do Projeto**
-> Última atualização: 2026-12-02 | Plataformas: Antigravity + DeepSeek Harness
+> Última atualização: 2026-12-03 | Plataformas: Antigravity + DeepSeek Harness
 ---
 
 ## 1. Visão Geral do Produto
@@ -91,6 +91,9 @@ CRM moderno, ultrassimplificado e inteligente para pequenos lojistas que vendem 
 ---
 
 ## 4. Como Executar e Validar Localmente
+
+> ⚠️ **Antes de migrar da Vercel para o domínio/ambiente real**, revise o checklist da **seção 9**: Google Branding (nome, política de privacidade, termos), origens do Client ID, `APP_PUBLIC_URL`, webhook da Evolution e páginas legais.
+
 1. **Iniciar servidor Backend (Express + Prisma)**: `npm run server` → http://localhost:3001
 2. **Iniciar servidor Frontend (Vite com proxy para a API)**: `npm run dev` → http://localhost:3000
 3. **Abrir o Painel Visual do Banco de Dados (Prisma Studio)**:
@@ -222,3 +225,51 @@ Registro curto do que foi feito, para o próximo agente auditar sem precisar de 
 36. **Gestão de equipe & convites entregue (2026-12-02)**: tela **Equipe & Convites** (menu ADMIN + atalho em Configurações) e API `GET/POST/PATCH /api/users`; convite por e-mail + nome + papel, edição de nome/papel, ativar/desativar (sem DELETE), métricas, status `googleConnected`/último login, cópia do link e aviso de Test users. `requireRole(ADMIN)` + escopo `storeId`; 409 para duplicado; travas de auto-papel, auto-desativação e último ADMIN. **Sem migration** (`users` já tinha tudo). **Validação**: `tmp/team-test.ts` **38/38** (inclui isolamento entre lojas) e `tmp/team-ui-check.mjs` **14/14** (ADMIN vê/convida; SELLER não vê), `tsc -b`/`tsc` server/`npm run build` verdes (`index-wTfwL7Er.js`), banco restaurado (3 usuários). **Login real da Fase 17 validado**: `tiago.h.zanardi@gmail.com` entrou pelo Google em 02/12 às 20:13 (`googleId` + `lastLoginAt` gravados) e a produção foi validada com cookie assinado/CSRF. Detalhes em [`docs/features/18-gestao-de-usuarios-e-convites.md`](./docs/features/18-gestao-de-usuarios-e-convites.md).
 37. **Acesso à Área Dev por usuário (2026-12-02)**: backup `tmp/backup-pre-devaccess-2026-12-02T23-53-31-829Z.json`; migration aditiva `20261202235000_dev_access` (`users.devAccess BOOLEAN DEFAULT false`) aplicada com `prisma migrate deploy` + `prisma generate`. Novo `requireDevAccess` no backend: `DEV` sempre; `ADMIN` só com a flag; `SELLER` 403 `FORBIDDEN_ROLE` e ADMIN sem flag 403 `FORBIDDEN_DEV_ACCESS`. `/me` devolve `devAccess`; `canDev` na UI = DEV ou (ADMIN + flag); tela Equipe ganhou selo **Logs Dev** e checkbox (conceder/revogar só por quem já tem; ninguém muda a própria flag; rebaixar ADMIN zera). Seed: `tiago.h.zanardi@gmail.com` ADMIN `devAccess=true`; `slzmalas.23@gmail.com` ADMIN `devAccess=false` (vê conta/configurações/equipe/WhatsApp/playbook, sem Área Dev). **Validação**: `tmp/auth-test.ts` **73/73**, `tmp/team-test.ts` **49/49**, `tmp/auth-ui-check.mjs` **26/26** (owner sem botão/menu Dev), `tsc -b`/`tsc` server/`npm run build` verdes (`index-Bx6L1sBb.js`), banco com 5 usuários. **Produção** (deploy `2970e0d`): 11 asserções de API + 6 de UI — dona `devAccess=false` e `/api/dev-logs` 403 `FORBIDDEN_DEV_ACCESS`; dono técnico 200; a dona vê Configurações/Equipe/Aprendizados sem Área Dev. Detalhes em [`docs/features/20-acesso-dev-por-usuario.md`](./docs/features/20-acesso-dev-por-usuario.md).
 38. **Convite compartilhável entregue (2026-12-02)**: depois de criar/editar um convite, a tela **Equipe & Convites** abre um modal com a mensagem pronta (nome, e-mail, link do CRM e instrução de login Google) e ações **Copiar mensagem**, **Abrir no WhatsApp** (`wa.me`) e **Abrir no e-mail** (`mailto:`); o botão **Enviar convite** em cada linha ativa reabre o modal. Sem backend/migration; o link é o app e a pessoa autentica com Google (não há token mágico). Aviso de **Test users** no modal. **Validação**: `tmp/team-ui-check.mjs` **18/18**, `tsc -b`/`npm run build` verdes; screenshot `tmp/team-invite-share.png`. **Produção** (deploy `8be425c`): modal validado com a conta real da Thalita (9 verificações; mensagem com URL de produção e e-mail) — screenshot `tmp/thalita-invite.png`. O envio automático (Resend/SMTP) segue como pendência. Detalhes na seção 6 de [`docs/features/18-gestao-de-usuarios-e-convites.md`](./docs/features/18-gestao-de-usuarios-e-convites.md).
+39. **Checklist de migração para ambiente real registrado (2026-12-03)**: seção 9 do HANDOFF criada com os itens de Google Branding (nome, logo, homepage, política de privacidade, termos, authorized domains), Client ID/origens, `APP_PUBLIC_URL`, webhook da Evolution, DNS/SSL, cookies e conteúdo LGPD. Nenhum código alterado.
+
+---
+
+## 9. Checklist de migração: Vercel → ambiente real (domínio próprio)
+
+> Registrado em 2026-12-03 para não esquecer. O **Client ID atual pode ser reaproveitado**; não é necessário recriar o projeto no Google Cloud. O que muda são URLs/origens, Branding e textos legais.
+
+### 9.1 Google Auth Platform — Branding (o que alterar)
+- [ ] **Nome do app** (Branding): trocar para o nome definitivo, se mudar.
+- [ ] **Logo** (Branding): subir o logo definitivo.
+- [ ] **Homepage / App homepage**: `https://<novo-dominio>`.
+- [ ] **Política de Privacidade**: URL pública `https://<novo-dominio>/privacidade` (criar a página no app).
+- [ ] **Termos de Serviço**: URL pública `https://<novo-dominio>/termos` (criar a página).
+- [ ] **E-mail de suporte** e **contato do desenvolvedor**: usar e-mail do domínio (ex.: `contato@...`).
+- [ ] **Authorized domains / Domínios autorizados**: adicionar `<novo-dominio>` (sem `https://`), que cobre homepage/política/termos.
+- [ ] Revisar se o Branding aparece como "Verificado" (para escopos básicos não é obrigatório).
+
+### 9.2 Google Auth Platform — Clientes e Público
+- [ ] **Clientes → OAuth 2.0 Client ID (Web)**: adicionar `https://<novo-dominio>` em **Origens JavaScript autorizadas**; manter `http://localhost:3000` para dev; remover a URL antiga da Vercel se não for mais usada.
+- [ ] **URIs de redirecionamento**: continuam vazias (GIS/ID token).
+- [ ] **Público**: se sair de "Testing", **Publicar app**; conferir os escopos `openid/email/profile`.
+- [ ] Se um dia pedir escopos sensíveis (Gmail/Drive/Calendar), aí sim: verificação do Google + política de privacidade pública + domínio verificado no Search Console.
+
+### 9.3 Aplicação/infra
+- [ ] `APP_PUBLIC_URL` = `https://<novo-dominio>` (Vercel/novo host); `VITE_*`/`GOOGLE_CLIENT_ID` continuam iguais.
+- [ ] `CORS_ALLOWED_ORIGINS` se houver domínios extras (o `APP_PUBLIC_URL` já entra sozinho).
+- [ ] **Evolution API**: atualizar o webhook para `https://<novo-dominio>/api/webhooks/evolution` (a instância usa `APP_PUBLIC_URL`; recriar/atualizar a instância ou chamar o webhook).
+- [ ] DNS + SSL do novo host; testar `/api/health` e o login em janela anônima.
+- [ ] Cookies: `Secure` já é automático em produção; `AUTH_SESSION_SECRET` pode ser mantido (trocar invalida sessões).
+- [ ] Testar ADMIN e SELLER; conferir `devAccess`/papéis.
+- [ ] O `.env` local continua com `APP_PUBLIC_URL=http://localhost:3001`; só o ambiente novo muda.
+
+### 9.4 Conteúdo legal (LGPD)
+- [ ] **Política de Privacidade** descrevendo: dados de WhatsApp/leads/mensagens, finalidade, base legal, retenção, compartilhamento (OpenAI/Evolution/Supabase), direitos do titular e contato do encarregado.
+- [ ] **Termos de Uso** e canal de suporte.
+- [ ] Links estáveis, sem `localhost` nem URL da Vercel.
+- [ ] Se usar e-mail marketing/convites automáticos: incluir opt-out e aviso de privacidade no rodapé.
+
+### 9.5 Ordem sugerida
+1. Criar as páginas `/privacidade` e `/termos` e publicar no novo domínio.
+2. Atualizar Branding + Authorized domains + JavaScript origins no Google.
+3. Atualizar `APP_PUBLIC_URL` e o webhook da Evolution.
+4. Testar login/API e o fluxo de convite.
+5. Só então divulgar o link novo e aposentar a Vercel.
+
+> O detalhamento do fluxo de auth está em [`docs/features/17-autenticacao-google.md`](./docs/features/17-autenticacao-google.md) (seção 15.8).
+

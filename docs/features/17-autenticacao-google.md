@@ -334,3 +334,17 @@ A API e o painel deixaram de ser abertos. Está tudo implementado e validado **s
 4. **Preview deployments da Vercel**: se forem usados, cadastrar a origem em `CORS_ALLOWED_ORIGINS` e nas origens do Google.
 5. Se o piloto precisar que o **vendedor edite catálogo/estoque**, basta remover `requireRole(Role.ADMIN)` das rotas de produto/estoque e reexibir os controles (`canAdmin` no `ProductsView`).
 6. **Onda 2/S6** segue intocada (nenhuma mudança na auto-resposta geral).
+
+
+#### 15.8 Ao migrar da Vercel para o ambiente real (Google Branding)
+
+> **Checklist completo na seção 9 do [`HANDOFF.md`](./../../HANDOFF.md).** Resumo do que alterar no Google quando o CRM sair da Vercel para o domínio/ambiente definitivo:
+>
+> - **Branding**: nome do app, logo, homepage, **Política de Privacidade**, **Termos de Serviço**, e-mail de suporte e contato do desenvolvedor.
+> - **Authorized domains**: adicionar `<novo-dominio>` (sem `https://`), que cobre homepage/política/termos.
+> - **Clientes → OAuth Client ID (Web)**: adicionar `https://<novo-dominio>` em **Origens JavaScript autorizadas** (manter `localhost:3000`); URIs de redirecionamento continuam vazias. **O Client ID atual pode ser reaproveitado** — não é preciso recriar o projeto.
+> - **Público**: se sair de “Testing”, **Publicar app**; escopos seguem `openid/email/profile`.
+> - **Aplicação**: atualizar `APP_PUBLIC_URL` (e `CORS_ALLOWED_ORIGINS` se houver extras), o webhook da Evolution (`/api/webhooks/evolution`) e testar DNS/SSL, login e o fluxo de convite.
+> - **Conteúdo legal**: criar `/privacidade` e `/termos` com URLs públicas e estáveis antes de divulgar o link novo.
+>
+> Sem isso, o botão do Google pode falhar por origem não autorizada ou o app pode ficar preso em “Testing”.
