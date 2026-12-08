@@ -1,7 +1,7 @@
 # Feature Handoff: Fotos de Produtos no WhatsApp
 - **Data**: 2026-12-08
 - **Agente / Plataforma**: DeepSeek Harness (root/lead)
-- **Status**: ✅ **MVP + Fase 2 concluídos e validados localmente com a Evolution real** — falta apenas o deploy/validação na Vercel
+- **Status**: ✅ **MVP + Fase 2 concluídos, validados localmente e em produção** (deploy `de9f2df`)
 
 ---
 
@@ -113,21 +113,25 @@ Regras entregues:
 - `tmp/fotos-ui-check.ts`: **13/13** no Chrome headless — bolha com imagem, ticks, modal 3/3, chips,
   envio pela UI e hidratação; screenshots `tmp/fotos-chat-desktop.png`, `tmp/fotos-modal-desktop.png`,
   `tmp/fotos-proposta-desktop.png` e `tmp/fotos-chat-mobile.png`.
-- `tsc -b`, `tsc -p tsconfig.server.json` e `npm run build` verdes (bundle `index-D1yggf82.js`).
+- `tsc -b`, `tsc -p tsconfig.server.json` e `npm run build` verdes (bundle `index-BHTA59PM.js`).
 - Migration `20261208225000_media_mensagens` aplicada com backup lógico prévio
   `tmp/backup-pre-fotos-whatsapp-2026-12-08T22-48-44-782Z.json` (50 leads, 447 mensagens, 15 produtos).
 - Banco restaurado após cada teste (mensagens/produtos/DevLogs de fixture removidos).
+- **Produção (Vercel, deploy `de9f2df`)**: `tmp/prod-fotos-check.ts` **10/10** — `/api/health` 200,
+  imagem 200 com sessão/401 sem, texto + 1 foto reais em **9,3 s** (`SENT` + `externalId`) e limpeza do
+  banco de produção confirmada.
 
 ---
 
 ### 5. Pendências ou Próximos Passos
 
-- **Deploy/validação na Vercel** (o teste local usou a Evolution real, mas a produção ainda precisa
-  ser conferida com o número do Modo Teste).
+- **Deploy/validação na Vercel concluídos** (deploy `de9f2df`): rota de imagem 200/401, envio real
+  10/10 e banco limpo.
 - O cabeçalho global ainda tem um overflow horizontal pré-existente em 390 px (badge de urgência +
   avatar + sair). O chat em si já não estica; corrigir o Header é uma frente separada.
-- 3 fotos + texto ficam em ~40 s, perto do limite de 60 s. Se a Vercel estourar em cold start, o próximo
-  passo é mover o envio das fotos para uma fila/background ou reduzir o limite para 2 no chat manual.
+- 3 fotos + texto ficaram em ~40 s no teste local (1 foto + texto em produção levou 9,3 s). Se a Vercel
+  estourar em cold start com 3 fotos, o próximo passo é mover o envio para uma fila/background ou
+  reduzir o limite para 2 no chat manual.
 - As fotos usam a imagem **atual** do produto (não um snapshot): trocar a foto no catálogo muda o
   histórico; excluir o produto faz o chat cair no fallback `/logo-malas-slz.jpg`.
 - A detecção da Fase 2 é heurística: nomes muito genéricos ou cores não cadastradas podem não anexar
