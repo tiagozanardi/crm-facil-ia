@@ -20,6 +20,7 @@ import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { SignJWT } from 'jose';
 import { scenarios as allScenarios } from './scenarios.mjs';
+import { createWhatsAppWeb } from './whatsapp-web.mjs';
 
 const prisma = new PrismaClient();
 
@@ -40,8 +41,12 @@ const only = onlyArg ? new Set(onlyArg.slice('--only='.length).split(',').map((s
 const noDriver = args.has('--no-driver');
 const preflightOnly = args.has('--preflight-only');
 const simulate = args.has('--simulate');
+const whatsappWeb = args.has('--whatsapp-web');
+const whatsappWebHybrid = args.has('--whatsapp-web-hybrid');
+const noOpenChat = args.has('--no-open-chat');
 let currentScenario = null;
 let fixtureSeq = 0;
+let wa = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const nowStamp = () => new Date().toISOString().replace(/[:.]/g, '-');
@@ -294,6 +299,19 @@ async function postWebhook(text) {
 }
 
 async function sendText(text) {
+  if (whatsappWebHybrid) {
+    if (!wa) throw new Error('WhatsApp Web não inicializado');
+    // 1) mensagem real no WhatsApp (para a conversa ficar completa no celular)
+    await wa.sendMessage(text);
+    // 2) o mesmo texto entra no CRM como fixture (a IA responde mesmo se o
+    //    inbound real da Evolution estiver surdo)
+    await postWebhook(text);
+    return { queued: true };
+  }
+  if (whatsappWeb) {
+    if (!wa) throw new Error('WhatsApp Web não inicializado');
+    return wa.sendMessage(text);
+  }
   if (simulate) return postWebhook(text);
   let lastError;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -561,8 +579,14 @@ async function main() {
   const preflight = {
     at: new Date().toISOString(),
     base: BASE,
-    mode: simulate ? 'simulate-webhook' : 'driver-instance',
-    driverInstance: simulate ? null : DRIVER_INSTANCE,
+    mode: whatsappWebHybrid
+      ? 'whatsapp-web-hybrid'
+      : whatsappWeb
+        ? 'whatsapp-web'
+        : simulate
+          ? 'simulate-webhook'
+          : 'driver-instance',
+    driverInstance: whatsappWeb || whatsappWebHybrid || simulate ? null : DRIVER_INSTANCE,
     store: {
       id: store.id,
       name: store.name,
@@ -605,7 +629,37 @@ async function main() {
     return;
   }
 
-  if (simulate) {
+  if (whatsappWeb || whatsappWebHybrid) {
+    log(
+      whatsappWebHybrid
+        ? 'Modo híbrido: mensagem real no WhatsApp Web + fixture no CRM (a IA responde mesmo se o inbound da Evolution estiver surdo).'
+        : 'Modo WhatsApp Web: conectando ao Chrome de depuração (porta 9448)...',
+    );
+    wa = await createWhatsAppWeb();
+    if (!(await wa.isLoggedIn())) {
+      throw new Error(
+        'WhatsApp Web não está logado. Escaneie o QR na janela do Chrome aberta com --remote-debugging-port=9448.',
+      );
+    }
+    if (whatsappWebHybrid && !process.env.EVOLUTION_WEBHOOK_SECRET) {
+      throw new Error('EVOLUTION_WEBHOOK_SECRET ausente no .env');
+    }
+    if (noOpenChat) {
+      const chat = await wa.currentChat();
+      if (!chat?.header) {
+        throw new Error(
+          'Abra manualmente a conversa com a loja (554898205773) na janela do WhatsApp Web e deixe-a aberta.',
+        );
+      }
+      log(`Chat atual: ${String(chat.header).split('\n')[0]}`);
+      if (/eu pessoal/i.test(chat.header) || /eu pessoal/i.test(chat.aria || '')) {
+        log('Aviso: o contato está salvo como "Eu Pessoal". Confirme que é o 554898205773 antes de continuar.');
+      }
+    } else {
+      await wa.openChat(STORE_PHONE);
+      log('WhatsApp Web logado; chat da loja aberto.');
+    }
+  } else if (simulate) {
     log('Modo simulado: mensagens do cliente entram pelo webhook; a IA responde de verdade pelo WhatsApp da loja.');
     if (!process.env.EVOLUTION_WEBHOOK_SECRET) throw new Error('EVOLUTION_WEBHOOK_SECRET ausente no .env');
   } else {

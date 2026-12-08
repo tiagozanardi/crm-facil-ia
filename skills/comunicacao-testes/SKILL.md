@@ -36,12 +36,28 @@ Teste repetível de qualidade de atendimento da IA da Malas SLZ. O objetivo não
 node --env-file=.env scripts/communication-test/run.mjs --preflight-only
 node --env-file=.env scripts/communication-test/run.mjs --simulate
 node --env-file=.env scripts/communication-test/run.mjs --simulate --only=B3,B4,B5,C3
-node --env-file=.env scripts/communication-test/run.mjs --no-driver   # se a 2ª instância estiver conectada
+node --env-file=.env scripts/communication-test/run.mjs --no-driver   # 2ª instância Evolution conectada
+node --env-file=.env scripts/communication-test/run.mjs --whatsapp-web --no-open-chat
 ```
 
-- `--simulate`: injeta as mensagens do cliente pelo webhook; a IA responde de verdade e envia pelo WhatsApp da loja. **É o modo recomendado** quando o segundo número é WhatsApp Business ou não pareia.
+- `--simulate`: injeta as mensagens do cliente pelo webhook; a IA responde de verdade e envia pelo WhatsApp da loja. **Recomendado quando o segundo número é WhatsApp Business ou não pareia.**
+- `--whatsapp-web --no-open-chat`: o caminho **real**. Exige um Chrome de depuração logado no número de teste e a conversa com a loja **aberta manualmente**. As mensagens do cliente saem de verdade; a conversa no celular fica completa.
+- `--whatsapp-web-hybrid`: mensagem real + fixture no CRM. Só para emergência quando o inbound da Evolution está surdo; **duplica** as mensagens do cliente no CRM.
 - `--no-driver`: usa a instância `test-driver-...` já conectada para enviar de verdade.
 - `--only=A1,A2`: subconjunto.
+
+### Chrome de depuração para o modo real
+
+```powershell
+& "C:\Program Files\Google\Chrome\Application\chrome.exe" `
+  --remote-debugging-port=9448 `
+  --user-data-dir="$PWD\tmp\chrome-wa-5640" `
+  https://web.whatsapp.com
+```
+
+Escaneie o QR com o **número de teste** (não com a loja). Depois abra manualmente a conversa com a loja e rode com `--whatsapp-web --no-open-chat`. O runner avisa se o contato estiver salvo como “Eu Pessoal” (pode ser o nome do contato da loja, não self-chat — confirme o telefone no perfil).
+
+Se o inbound da loja parar de chegar (mensagem entregue, mas sem `MESSAGES_UPSERT`), a instância está **surda**: `logout/connect` não resolve; **delete + create** a instância `crm-malas-slz`, reconfigure o webhook e escaneie o QR com o número da loja.
 
 ## Como atualizar os roteiros
 
@@ -59,18 +75,26 @@ node --env-file=.env scripts/communication-test/run.mjs --no-driver   # se a 2ª
 
 ## Armadilhas conhecidas
 
-- **WhatsApp Business** pode recusar QR/pairing code; use `--simulate` e explique que só a saída do cliente é simulada.
-- **Catálogo vivo**: os preços mudam; snapshot no pré-voo.
-- **Handoff**: a IA diz "vou transferir", mas o CRM não pausa sozinho; valide e reporte como gap.
-- **Pix/link**: sem campo oficial, a IA inventa; feedback + guardrail determinístico.
-- **CTA**: o prompt manda convidar para o Grupo VIP em toda resposta; um STYLE corrige.
+- **WhatsApp Business** pode recusar QR/pairing code na Evolution; use o WhatsApp Web real ou `--simulate`.
+- **Instância surda**: `open` na Evolution mas sem `MESSAGES_UPSERT`; a mensagem chega ao celular, o CRM não recebe. `logout/connect` não resolve — **delete + create** + webhook + QR no número da loja.
+- **“Eu Pessoal”** pode ser o contato da loja (`5773`) salvo com esse nome, não o self-chat; confirme o telefone no perfil.
+- **Uazapi no número de teste/serviço** pode responder junto; pause durante o teste.
+- **Catálogo vivo**: preços/estoque/cores mudam; snapshot no pré-voo.
+- **Nomes duplicados** (mesmo modelo em cores/SKUs diferentes) fazem a IA trocar cor/estoque; use um bloco “estoque por cor”.
+- **Playbook ~800 tokens**: CORRECTION longa ocupa o espaço de várias RULEs; confira `playbookOmitted`.
+- **Regra no prompt não garante fato**: na rodada real, 10 itens/720 tokens/0 omitidos estavam no prompt e a IA ainda inventou link VIP, cupons e garantia. Para preço/estoque/cor/Pix/link, use **guardrail determinístico** e dado estruturado, não só feedback.
+- **CTA base absoluto**: o prompt manda convidar para o Grupo VIP em toda resposta; um STYLE não sobrepõe. Mude o CTA na configuração/prompt.
+- **Handoff**: a IA diz “vou transferir”, mas o CRM não pausa sozinho.
 - **Test Mode ligado** bloqueia clientes reais.
 
 ## Arquivos
 
 - `scripts/communication-test/run.mjs` — runner (preflight, envio, polling, archive, relatório).
+- `scripts/communication-test/whatsapp-web.mjs` — driver do WhatsApp Web via CDP.
 - `scripts/communication-test/scenarios.mjs` — roteiros.
 - `scripts/communication-test/apply-feedback.mjs` — feedback em lote.
 - `scripts/communication-test/prune-playbook.mjs` — poda do playbook.
+- `scripts/communication-test/qr-manual.mjs` — QR manual (sem auto-refresh).
 - `docs/features/19-testes-comunicacao-ia.md` — plano.
-- `docs/features/21-testes-comunicacao-ia-resultados.md` — resultados, achados e antes/depois.
+- `docs/features/21-testes-comunicacao-ia-resultados.md` — resultados da rodada simulada.
+- `docs/features/22-testes-comunicacao-ia-real.md` — resultados da rodada real via WhatsApp Web.

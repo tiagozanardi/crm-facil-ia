@@ -21,6 +21,7 @@ const EVO_URL = (process.env.EVOLUTION_API_URL || '').replace(/\/$/, '');
 const EVO_KEY = process.env.EVOLUTION_API_KEY || '';
 const OUT_DIR = path.resolve('tmp', 'testes-comunicacao', 'live');
 const QR_TTL_MS = 35_000;
+const NO_RUN = process.env.QR_NO_RUN === '1';
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
@@ -102,6 +103,10 @@ async function refresh() {
 function startRunner() {
   if (runnerStarted) return;
   runnerStarted = true;
+  if (NO_RUN) {
+    log('Conectado; runner NÃO iniciado (QR_NO_RUN=1). Rode o roteiro manualmente quando quiser.');
+    return;
+  }
   log('Iniciando runner dos roteiros...');
   const child = spawn(
     process.execPath,
@@ -115,6 +120,10 @@ function startRunner() {
     }, 2_000);
   });
 }
+
+const connectedText = NO_RUN
+  ? 'Conectado! Me avise que eu rodo o roteiro.'
+  : 'Conectado! O teste começou e roda sozinho.';
 
 const page = `<!doctype html>
 <html lang="pt-BR">
@@ -153,7 +162,7 @@ const page = `<!doctype html>
       const r = await fetch('/status?t=' + Date.now(), { cache: 'no-store' });
       const s = await r.json();
       if (s.connected) {
-        status.innerHTML = '<span class="ok">Conectado! O teste começou e roda sozinho.</span>';
+        status.innerHTML = '<span class="ok">${connectedText}</span>';
         status.className = 'ok';
         img.style.display = 'none';
         return;

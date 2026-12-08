@@ -24,6 +24,12 @@ node --env-file=.env scripts/communication-test/run.mjs --simulate --only=B3,B4,
 # modo driver real (se a 2ª instância estiver conectada)
 node --env-file=.env scripts/communication-test/run.mjs --no-driver
 
+# modo REAL pelo WhatsApp Web (Chrome de depuração + conversa da loja aberta)
+node --env-file=.env scripts/communication-test/run.mjs --whatsapp-web --no-open-chat
+
+# emergência: real + fixture no CRM (duplica mensagens do cliente)
+node --env-file=.env scripts/communication-test/run.mjs --whatsapp-web-hybrid --no-open-chat
+
 # feedback em lote (edite RUN_DIR/messageId antes)
 node --env-file=.env scripts/communication-test/apply-feedback.mjs
 
@@ -33,8 +39,10 @@ node --env-file=.env scripts/communication-test/prune-playbook.mjs
 
 ## Modos
 
-- `--simulate`: injeta as mensagens do cliente no webhook `POST /api/webhooks/evolution`. A IA responde de verdade e o envio pelo WhatsApp da loja é real. O único trecho simulado é a saída do cliente. Foi o modo usado porque o número de teste é WhatsApp Business e não pareou.
-- `--no-driver`: usa a instância `test-driver-...` já conectada para enviar de verdade. Requer QR/pairing concluído.
+- `--whatsapp-web --no-open-chat`: **caminho real**. Exige Chrome com `--remote-debugging-port=9448` logado no número de teste e a conversa com a loja aberta manualmente. As mensagens do cliente saem de verdade; a conversa no celular fica completa.
+- `--whatsapp-web-hybrid --no-open-chat`: envia a mensagem real **e** injeta a mesma no webhook. Use só se o inbound da Evolution estiver surdo; **duplica** as mensagens do cliente no CRM.
+- `--simulate`: injeta as mensagens do cliente no webhook. A IA responde de verdade e o envio pelo WhatsApp da loja é real. O único trecho simulado é a saída do cliente.
+- `--no-driver`: usa a instância `test-driver-...` já conectada para enviar de verdade.
 - `--preflight-only`: só checa health, WhatsApp, Modo Teste, config, playbook e lead.
 - `--only=A1,A2`: roda um subconjunto.
 
@@ -56,9 +64,12 @@ node --env-file=.env scripts/communication-test/prune-playbook.mjs
 ## Armadilhas
 
 - Catálogo muda: preço/estoque antigos geram falso positivo.
+- Instância `open` mas surda: mensagem entregue, CRM sem `MESSAGES_UPSERT`. `logout/connect` não resolve; **delete + create** + webhook + QR no número da loja.
+- “Eu Pessoal” pode ser o contato da loja (`5773`) salvo com esse nome, não self-chat; confirme o telefone no perfil.
 - Playbook ~800 tokens: CORRECTION longa ocupa o espaço de várias RULEs; confira `playbookOmitted`.
+- Regra no prompt não garante fato: na rodada real, 10 itens/720 tokens/0 omitidos estavam no prompt e a IA ainda inventou link VIP/cupons/garantia. Para preço/estoque/cor/Pix/link, use guardrail determinístico.
+- CTA base manda convidar em toda resposta; um STYLE não sobrepõe. Mude o CTA na configuração/prompt.
 - Handoff: a IA diz que transfere, mas o CRM não pausa sozinho.
-- Pix/link sem campo oficial: a IA inventa; feedback + guardrail.
-- CTA VIP em toda resposta: um STYLE corrige.
+- WhatsApp Business pode recusar QR/pairing da Evolution; use WhatsApp Web real ou `--simulate`.
 
 Mais detalhes: [`skills/comunicacao-testes/SKILL.md`](../../skills/comunicacao-testes/SKILL.md) e [`docs/features/21-testes-comunicacao-ia-resultados.md`](../../docs/features/21-testes-comunicacao-ia-resultados.md).
