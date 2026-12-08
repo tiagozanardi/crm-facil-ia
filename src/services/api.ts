@@ -9,6 +9,7 @@ import {
   AIKnowledgeItem,
   AILearning,
   LearningConflict,
+  ResolvedLearningConflict,
   LearningFeedbackResult,
   LearningKind,
   LearningSource,
@@ -675,14 +676,54 @@ export const apiService = {
   },
 
   /** Cria um aprendizado manual — entra ativo no prompt na hora. */
-  async getLearningConflicts(): Promise<LearningConflict[]> {
+  async getLearningConflicts(): Promise<{
+    conflicts: LearningConflict[];
+    resolved: ResolvedLearningConflict[];
+  }> {
     try {
       const res = await apiFetch(`${API_BASE}/learnings/conflicts`);
-      if (!res.ok) return [];
+      if (!res.ok) return { conflicts: [], resolved: [] };
       const body = await res.json();
-      return Array.isArray(body?.conflicts) ? body.conflicts : [];
+      return {
+        conflicts: Array.isArray(body?.conflicts) ? body.conflicts : [],
+        resolved: Array.isArray(body?.resolved) ? body.resolved : [],
+      };
     } catch {
-      return [];
+      return { conflicts: [], resolved: [] };
+    }
+  },
+
+  async resolveLearningConflict(
+    conflictKey: string,
+    resolution: string,
+    status: 'resolved' | 'ignored' = 'resolved',
+  ): Promise<ResolvedLearningConflict | null> {
+    try {
+      const res = await apiFetch(`${API_BASE}/learnings/conflicts/${conflictKey}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resolution, status }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new ApiRequestError(err?.error || 'Não foi possível resolver o conflito.', res.status);
+      }
+      const body = await res.json();
+      return body?.resolution ?? null;
+    } catch (error) {
+      if (error instanceof ApiRequestError) throw error;
+      return null;
+    }
+  },
+
+  async reopenLearningConflict(conflictKey: string): Promise<boolean> {
+    try {
+      const res = await apiFetch(`${API_BASE}/learnings/conflicts/${conflictKey}/resolve`, {
+        method: 'DELETE',
+      });
+      return res.ok;
+    } catch {
+      return false;
     }
   },
 

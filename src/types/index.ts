@@ -149,6 +149,15 @@ export interface LearningConflict {
   items: LearningConflictItem[];
 }
 
+export interface ResolvedLearningConflict {
+  conflictKey: string;
+  topic: string;
+  status: 'resolved' | 'ignored' | string;
+  resolution: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ImportFileInput {
   name: string;
   text: string;

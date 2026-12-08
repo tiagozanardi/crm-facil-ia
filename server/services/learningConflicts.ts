@@ -30,6 +30,20 @@ export interface LearningConflict {
   items: ConflictItem[];
 }
 
+export interface ResolvedLearningConflict {
+  conflictKey: string;
+  topic: string;
+  status: string;
+  resolution: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConflictDetectionResult {
+  conflicts: LearningConflict[];
+  resolved: ResolvedLearningConflict[];
+}
+
 const normalize = (value: string) =>
   value
     .normalize('NFD')
@@ -51,7 +65,7 @@ const excerpt = (value: string | null | undefined, size = 180) =>
 
 const severityWeight: Record<ConflictSeverity, number> = { high: 0, medium: 1, low: 2 };
 
-export async function detectLearningConflicts(storeId: string): Promise<LearningConflict[]> {
+export async function detectLearningConflicts(storeId: string): Promise<ConflictDetectionResult> {
   const [store, learnings, products, quickReplies, knowledge, aiConfig] = await Promise.all([
     prisma.store.findUnique({ where: { id: storeId } }),
     prisma.aILearning.findMany({
@@ -422,7 +436,85 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
     });
   }
 
-  return conflicts.sort((a, b) => severityWeight[a.severity] - severityWeight[b.severity]);
+  const sorted = conflicts.sort((a, b) => severityWeight[a.severity] - severityWeight[b.severity]);
+
+  const resolutions = await prisma.learningConflictResolution.findMany({
+    where: { storeId },
+    orderBy: { updatedAt: 'desc' },
+  });
+  const resolvedKeys = new Set(resolutions.map((row) => row.conflictKey));
+
+  return {
+    conflicts: sorted.filter((conflict) => !resolvedKeys.has(conflict.id)),
+    resolved: resolutions.map((row) => {
+      const conflict = sorted.find((item) => item.id === row.conflictKey);
+      return {
+        conflictKey: row.conflictKey,
+        topic: conflict?.topic ?? row.conflictKey,
+        status: row.status,
+        resolution: row.resolution,
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+      };
+    }),
+  };
+}
+
+const CONFLICT_KEY_PATTERN = /^[a-z0-9-]+$/;
+
+/** Marca um conflito como resolvido com a explicação/exceção do lojista. */
+export async function resolveLearningConflict(
+  storeId: string,
+  conflictKey: string,
+  resolution: string,
+  status: string = 'resolved',
+): Promise<ResolvedLearningConflict> {
+  const key = String(conflictKey ?? '').trim();
+  if (!CONFLICT_KEY_PATTERN.test(key)) {
+    const error = new Error('Chave de conflito inválida.');
+    (error as { statusCode?: number }).statusCode = 400;
+    throw error;
+  }
+
+  const text = String(resolution ?? '').trim().slice(0, 2000);
+  if (text.length < 10) {
+    const error = new Error('Explique o motivo com pelo menos 10 caracteres.');
+    (error as { statusCode?: number }).statusCode = 400;
+    throw error;
+  }
+
+  const safeStatus = status === 'ignored' ? 'ignored' : 'resolved';
+  const row = await prisma.learningConflictResolution.upsert({
+    where: { storeId_conflictKey: { storeId, conflictKey: key } },
+    create: { storeId, conflictKey: key, resolution: text, status: safeStatus },
+    update: { resolution: text, status: safeStatus },
+  });
+
+  const conflict = (await detectLearningConflicts(storeId)).resolved.find(
+    (item) => item.conflictKey === key,
+  );
+  return {
+    conflictKey: row.conflictKey,
+    topic: conflict?.topic ?? row.conflictKey,
+    status: row.status,
+    resolution: row.resolution,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** Remove a resolução: o conflito volta a aparecer. */
+export async function reopenLearningConflict(storeId: string, conflictKey: string): Promise<number> {
+  const key = String(conflictKey ?? '').trim();
+  if (!CONFLICT_KEY_PATTERN.test(key)) {
+    const error = new Error('Chave de conflito inválida.');
+    (error as { statusCode?: number }).statusCode = 400;
+    throw error;
+  }
+  const result = await prisma.learningConflictResolution.deleteMany({
+    where: { storeId, conflictKey: key },
+  });
+  return result.count;
 }
 
 

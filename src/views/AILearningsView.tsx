@@ -5,6 +5,7 @@ import { LearningImportModal } from '../components/LearningImportModal';
 import {
   AILearning,
   LearningConflict,
+  ResolvedLearningConflict,
   LearningKind,
   LearningStatus,
 } from '../types';
@@ -23,6 +24,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Scale,
   Sparkles,
@@ -138,15 +140,20 @@ export const AILearningsView: React.FC = () => {
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [conflicts, setConflicts] = useState<LearningConflict[]>([]);
+  const [resolvedConflicts, setResolvedConflicts] = useState<ResolvedLearningConflict[]>([]);
   const [conflictsLoading, setConflictsLoading] = useState(false);
+  const [resolvingConflict, setResolvingConflict] = useState<LearningConflict | null>(null);
+  const [resolutionText, setResolutionText] = useState('');
+  const [resolutionBusy, setResolutionBusy] = useState(false);
 
   const load = async (notifyOnError = false) => {
     setLoading(true);
-    const [data, conflictList] = await Promise.all([
+    const [data, conflictState] = await Promise.all([
       apiService.getLearnings(),
       apiService.getLearningConflicts(),
     ]);
-    setConflicts(conflictList);
+    setConflicts(conflictState.conflicts);
+    setResolvedConflicts(conflictState.resolved);
     if (data) {
       setLearnings(data);
       setError(null);
@@ -160,10 +167,49 @@ export const AILearningsView: React.FC = () => {
   const refreshConflicts = async () => {
     setConflictsLoading(true);
     try {
-      setConflicts(await apiService.getLearningConflicts());
+      const state = await apiService.getLearningConflicts();
+      setConflicts(state.conflicts);
+      setResolvedConflicts(state.resolved);
     } finally {
       setConflictsLoading(false);
     }
+  };
+
+  const openResolveConflict = (conflict: LearningConflict) => {
+    setResolvingConflict(conflict);
+    setResolutionText('');
+  };
+
+  const handleResolveConflict = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!resolvingConflict || resolutionBusy) return;
+    if (resolutionText.trim().length < 10) {
+      addNotification('⚠️ Explique o motivo com pelo menos 10 caracteres.');
+      return;
+    }
+
+    setResolutionBusy(true);
+    try {
+      await apiService.resolveLearningConflict(resolvingConflict.id, resolutionText.trim());
+      addNotification('✅ Conflito resolvido. A explicação ficou registrada.');
+      setResolvingConflict(null);
+      setResolutionText('');
+      await refreshConflicts();
+    } catch (err: any) {
+      addNotification(`⚠️ ${err?.message || 'Não foi possível resolver o conflito.'}`);
+    } finally {
+      setResolutionBusy(false);
+    }
+  };
+
+  const handleReopenConflict = async (conflictKey: string) => {
+    const ok = await apiService.reopenLearningConflict(conflictKey);
+    if (!ok) {
+      addNotification('⚠️ Não foi possível reabrir o conflito.');
+      return;
+    }
+    addNotification('Conflito reaberto: ele volta a aparecer na lista.');
+    await refreshConflicts();
   };
 
   useEffect(() => {
@@ -412,22 +458,32 @@ export const AILearningsView: React.FC = () => {
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 mt-2">
                       <p className="text-[10px] text-amber-800">{conflict.suggestion}</p>
-                      {(() => {
-                        const learningItem = conflict.items.find((item) => item.source === 'learning');
-                        if (!learningItem) return null;
-                        const target = learnings.find((row) => row.id === learningItem.id);
-                        if (!target) return null;
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => openEdit(target)}
-                            className="px-2 py-1 rounded-md bg-brand-50 text-brand-700 text-[10px] font-bold hover:bg-brand-100 flex items-center gap-1"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            Editar aprendizado
-                          </button>
-                        );
-                      })()}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(() => {
+                          const learningItem = conflict.items.find((item) => item.source === 'learning');
+                          if (!learningItem) return null;
+                          const target = learnings.find((row) => row.id === learningItem.id);
+                          if (!target) return null;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => openEdit(target)}
+                              className="px-2 py-1 rounded-md bg-brand-50 text-brand-700 text-[10px] font-bold hover:bg-brand-100 flex items-center gap-1"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Editar aprendizado
+                            </button>
+                          );
+                        })()}
+                        <button
+                          type="button"
+                          onClick={() => openResolveConflict(conflict)}
+                          className="px-2 py-1 rounded-md bg-emerald-50 text-emerald-700 text-[10px] font-bold hover:bg-emerald-100 flex items-center gap-1"
+                        >
+                          <Check className="w-3 h-3" />
+                          Resolver com explicação
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -435,6 +491,38 @@ export const AILearningsView: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {resolvedConflicts.length > 0 && (
+        <details className="bg-white rounded-2xl border border-gray-200 p-4">
+          <summary className="cursor-pointer text-xs font-bold text-gray-700 flex items-center gap-2">
+            <Check className="w-3.5 h-3.5 text-emerald-600" />
+            Conflitos resolvidos ({resolvedConflicts.length})
+          </summary>
+          <div className="mt-3 space-y-2">
+            {resolvedConflicts.map((item) => (
+              <div key={item.conflictKey} className="rounded-xl border border-gray-200 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      Resolvido
+                    </span>
+                    <span className="text-xs font-bold text-graphite-900">{item.topic}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleReopenConflict(item.conflictKey)}
+                    className="px-2 py-1 rounded-md bg-gray-100 text-gray-700 text-[10px] font-bold hover:bg-gray-200 flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reabrir
+                  </button>
+                </div>
+                <p className="text-[11px] text-gray-600 mt-1.5 whitespace-pre-wrap">{item.resolution}</p>
+              </div>
+            ))}
+          </div>
+        </details>
       )}
 
       {/* Dica: importação de conversas + feedback no chat */}
@@ -866,6 +954,71 @@ export const AILearningsView: React.FC = () => {
       )}
 
       {/* Confirmação de exclusão */}
+      {resolvingConflict && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleResolveConflict}
+            className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-gray-200 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Check className="w-5 h-5 text-emerald-600" />
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">Resolver conflito</h3>
+                  <p className="text-[10px] text-gray-500">{resolvingConflict.topic}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResolvingConflict(null)}
+                className="p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-[11px] text-gray-600">{resolvingConflict.explanation}</p>
+
+            <div>
+              <label className="text-[11px] font-bold text-gray-700">
+                Exceção / explicação detalhada
+              </label>
+              <textarea
+                value={resolutionText}
+                onChange={(event) => setResolutionText(event.target.value)}
+                rows={4}
+                autoFocus
+                placeholder="Ex.: o endereço é apenas ponto de retirada; a loja é online. Não é uma loja física."
+                className="mt-1 w-full rounded-xl border border-gray-200 p-3 text-xs text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-200 resize-y"
+              />
+              <p className="text-[10px] text-gray-500 mt-1">
+                O alerta deixa de aparecer e a explicação fica registrada aqui. Use “Reabrir” se
+                quiser vê-lo de novo. Para a IA usar a explicação, inclua o texto no aprendizado
+                correspondente.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setResolvingConflict(null)}
+                className="px-3 py-2 rounded-lg bg-gray-100 text-gray-700 text-xs font-semibold hover:bg-gray-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={resolutionBusy}
+                className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {resolutionBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                {resolutionBusy ? 'Salvando...' : 'Salvar resolução'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {deleting && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-gray-200 space-y-3">
@@ -908,7 +1061,7 @@ export const AILearningsView: React.FC = () => {
         <p className="text-[11px] text-gray-500 leading-relaxed">
           Os itens ativos entram no prompt em ordem de prioridade: correções, regras do negócio,
           objeções, CTAs, perguntas frequentes e, por último, jeito de falar.
-          <span className="text-gray-400"> Limite de ~800 tokens por conversa; o excedente fica de fora até você arquivar algo.</span>
+          <span className="text-gray-400"> Limite de ~3.000 tokens por conversa; o excedente fica de fora até você arquivar algo.</span>
         </p>
         <p className="text-[10px] text-gray-400 mt-1.5 flex items-center gap-1">
           <ThumbsDown className="w-3 h-3" />

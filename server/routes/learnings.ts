@@ -17,7 +17,11 @@ import {
   toApiStatus,
   updateLearning,
 } from '../services/learning.js';
-import { detectLearningConflicts } from '../services/learningConflicts.js';
+import {
+  detectLearningConflicts,
+  reopenLearningConflict,
+  resolveLearningConflict,
+} from '../services/learningConflicts.js';
 import {
   applyLearningImport,
   createLearningImport,
@@ -131,14 +135,37 @@ learningsRouter.get('/', async (req, res) => {
   }
 });
 
-// GET /api/learnings/conflicts - conflitos da base para revisão na tela (ADMIN)
+// GET /api/learnings/conflicts - conflitos ativos + resoluções (ADMIN)
 learningsRouter.get('/conflicts', requireRole(Role.ADMIN), async (req, res) => {
   try {
     const store = getRequestStore(req);
-    const conflicts = await detectLearningConflicts(store.id);
-    res.json({ conflicts, checkedAt: new Date().toISOString() });
+    const result = await detectLearningConflicts(store.id);
+    res.json({ ...result, checkedAt: new Date().toISOString() });
   } catch (error: any) {
     handleError(res, error, 'Falha ao verificar conflitos da base de conhecimento');
+  }
+});
+
+// POST /api/learnings/conflicts/:key/resolve - registra a exceção e esconde o alerta (ADMIN)
+learningsRouter.post('/conflicts/:key/resolve', requireRole(Role.ADMIN), async (req, res) => {
+  try {
+    const store = getRequestStore(req);
+    const { resolution, status } = req.body ?? {};
+    const saved = await resolveLearningConflict(store.id, String(req.params.key), resolution, status);
+    res.status(201).json({ resolution: saved });
+  } catch (error: any) {
+    handleError(res, error, 'Falha ao resolver o conflito');
+  }
+});
+
+// DELETE /api/learnings/conflicts/:key/resolve - reabre o conflito (ADMIN)
+learningsRouter.delete('/conflicts/:key/resolve', requireRole(Role.ADMIN), async (req, res) => {
+  try {
+    const store = getRequestStore(req);
+    const reopened = await reopenLearningConflict(store.id, String(req.params.key));
+    res.json({ ok: true, reopened });
+  } catch (error: any) {
+    handleError(res, error, 'Falha ao reabrir o conflito');
   }
 });
 
@@ -154,7 +181,7 @@ learningsRouter.post('/', requireRole(Role.ADMIN), async (req, res) => {
   }
 });
 
-// POST /api/learnings/feedback - 👍/✏️ em uma resposta da IA no chat
+// POST /api/learnings/feedback - feedback em uma resposta da IA no chat
 learningsRouter.post('/feedback', async (req, res) => {
   try {
     const store = getRequestStore(req);
@@ -316,3 +343,4 @@ learningsRouter.delete('/:id', requireRole(Role.ADMIN), async (req, res) => {
     handleError(res, error, 'Falha ao remover o aprendizado');
   }
 });
+

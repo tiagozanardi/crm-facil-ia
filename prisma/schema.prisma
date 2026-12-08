@@ -55,6 +55,7 @@ model Store {
   campaigns              FollowUpCampaign[]
   devLogs                DevLog[]
   whatsappInstance       WhatsAppInstance?
+  learningConflictResolutions LearningConflictResolution[]
 
   @@map("stores")
 }
@@ -509,6 +510,24 @@ model AILearning {
 
 // Lote de importação de conversa (fatia C). A conversa bruta NÃO é retida (LGPD):
 // guarda-se apenas o hash do texto, contagens e os aprendizados extraídos.
+// Resolução manual de um conflito detectado na base (exceção/explicação do lojista).
+// Enquanto existir uma resolução ACTIVE para o conflictKey, o alerta não aparece.
+model LearningConflictResolution {
+  id          String   @id @default(cuid())
+  storeId     String
+  conflictKey String   // id estável do conflito (ex.: store-address)
+  status      String   @default("resolved") // resolved | ignored
+  resolution  String   @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, conflictKey])
+  @@index([storeId, status])
+  @@map("learning_conflict_resolutions")
+}
+
 enum ImportStatus {
   PARSING
   REVIEW

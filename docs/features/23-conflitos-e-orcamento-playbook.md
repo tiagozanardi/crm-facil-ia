@@ -34,7 +34,7 @@
 ```powershell
 # API (com cookie ADMIN)
 GET /api/learnings/conflicts
-# → 7 conflitos na base atual (loja/endereço, Pix×10x, frete×taxa, link VIP, CTA, handoff duplicado)
+# → 6 conflitos ativos (o store-pickup-address deixou de disparar após a loja detalhar o ponto de retirada)
 
 # Playground: qualquer pergunta
 # DevLog deve mostrar playbookItems=16, playbookTokensEstimate≈1489, playbookOmitted=0
@@ -50,3 +50,12 @@ GET /api/learnings/conflicts
 - Pinçar/priorizar itens críticos no playbook e mostrar o orçamento usado na UI.
 - `PLAYBOOK_TOKEN_BUDGET` por loja em `AIConfig` (hoje é global por env).
 - Verificar a produção após o deploy (16 itens/0 omitidos + banner).
+
+## 6. Resolução manual de conflitos (exceções)
+
+- Nova tabela `learning_conflict_resolutions` (`storeId`, `conflictKey`, `resolution`, `status`, unique) — migration `20261208223000_conflitos_resolucoes` aplicada com `prisma migrate deploy`.
+- `GET /api/learnings/conflicts` devolve `{ conflicts, resolved }`; `POST /api/learnings/conflicts/:key/resolve` grava a explicação e **esconde** o alerta; `DELETE .../resolve` reabre.
+- UI: botão **“Resolver com explicação”** em cada conflito, modal com textarea (mínimo 10 caracteres) e seção **“Conflitos resolvidos (N)”** com **Reabrir**.
+- A resolução é uma **exceção/auditoria**: não entra no prompt da IA. Para a IA usar a explicação, o texto deve estar no aprendizado correspondente.
+- Teste real: `store-address` resolvido com “O endereço é apenas ponto de retirada; a loja é on-line.” → 6 → 5 conflitos ativos; reabrir → 6. Estado final: **6 ativos / 0 resolvidos**.
+- Pendência: agrupar conflitos relacionados (ex.: os dois de endereço) em uma única resolução.
