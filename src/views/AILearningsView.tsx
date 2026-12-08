@@ -494,7 +494,7 @@ export const AILearningsView: React.FC = () => {
       )}
 
       {resolvedConflicts.length > 0 && (
-        <details className="bg-white rounded-2xl border border-gray-200 p-4">
+        <details open className="bg-white rounded-2xl border border-gray-200 p-4">
           <summary className="cursor-pointer text-xs font-bold text-gray-700 flex items-center gap-2">
             <Check className="w-3.5 h-3.5 text-emerald-600" />
             Conflitos resolvidos ({resolvedConflicts.length})
