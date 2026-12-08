@@ -1,12 +1,12 @@
 /**
  * Detector de conflitos da base de conhecimento da IA.
  *
- * Roda no servidor, sem migration: lÃª o playbook ativo, a base legada, os produtos,
- * as respostas rÃ¡pidas e o cadastro da loja, e devolve conflitos para a tela
+ * Roda no servidor, sem migration: lê o playbook ativo, a base legada, os produtos,
+ * as respostas rápidas e o cadastro da loja, e devolve conflitos para a tela
  * "Aprendizados da IA" avisar o lojista.
  *
- * HeurÃ­stico de propÃ³sito: Ã© rÃ¡pido, barato e determinÃ­stico. Ele aponta "possÃ­vel
- * conflito" para o lojista revisar â€” nÃ£o altera nada sozinho.
+ * Heurístico de propósito: é rápido, barato e determinístico. Ele aponta "possível
+ * conflito" para o lojista revisar - não altera nada sozinho.
  */
 import { CTAStrategy, LearningKind, LearningStatus, ProductCategory, type AILearning } from '@prisma/client';
 import { prisma } from '../db.js';
@@ -72,7 +72,7 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
   const learningsWith = (pattern: RegExp) => learnings.filter((item) => pattern.test(learningText(item)));
 
   // ------------------------------------------------------------
-  // 1) Loja fÃ­sica Ã— endereÃ§o / retirada
+  // 1) Loja física x endereço / retirada
   // ------------------------------------------------------------
   const noStore = learningsWith(
     /nao temos loja fisica|somos apenas loja on-?line|nao possuimos loja fisica|apenas loja on-?line/,
@@ -82,11 +82,11 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
     add({
       id: 'store-address',
       severity: 'high',
-      topic: 'Loja fÃ­sica Ã— endereÃ§o',
+      topic: 'Loja física x endereço',
       explanation:
-        'A base diz que nÃ£o hÃ¡ loja fÃ­sica, mas o cadastro da loja tem endereÃ§o. A IA mistura â€œsem lojaâ€ com retirada/endereÃ§o.',
+        'A base diz que não há loja física, mas o cadastro da loja tem endereço. A IA mistura "sem loja" com retirada/endereço.',
       suggestion:
-        'Defina: loja fÃ­sica, ponto de retirada ou apenas online. Depois alinhe o endereÃ§o no cadastro da loja e no aprendizado.',
+        'Defina: loja física, ponto de retirada ou apenas online. Depois alinhe o endereço no cadastro da loja e no aprendizado.',
       items: [
         learningItem(noStore[0]),
         { source: 'store', id: store.id, title: 'Cadastro da loja', excerpt: excerpt(store.address) },
@@ -105,9 +105,9 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
     add({
       id: 'store-pickup-address',
       severity: 'high',
-      topic: 'EndereÃ§o de retirada diferente',
-      explanation: `O aprendizado cita ${divergentAddress.join(', ')}, mas o cadastro da loja aponta outro endereÃ§o.`,
-      suggestion: 'Escolha um endereÃ§o oficial e use o mesmo no cadastro, no aprendizado e na resposta ao cliente.',
+      topic: 'Endereço de retirada diferente',
+      explanation: `O aprendizado cita ${divergentAddress.join(', ')}, mas o cadastro da loja aponta outro endereço.`,
+      suggestion: 'Escolha um endereço oficial e use o mesmo no cadastro, no aprendizado e na resposta ao cliente.',
       items: [
         learningItem(noStore[0]),
         { source: 'store', id: store.id, title: 'Cadastro da loja', excerpt: excerpt(store.address) },
@@ -122,9 +122,9 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
     add({
       id: 'store-pickup-policy',
       severity: 'high',
-      topic: 'Loja fÃ­sica Ã— retirada',
-      explanation: 'Uma regra diz que nÃ£o hÃ¡ loja fÃ­sica; outra fala em retirada na loja.',
-      suggestion: 'Deixe uma Ãºnica polÃ­tica de retirada e informe o local exato.',
+      topic: 'Loja física x retirada',
+      explanation: 'Uma regra diz que não há loja física; outra fala em retirada na loja.',
+      suggestion: 'Deixe uma única política de retirada e informe o local exato.',
       items: [learningItem(noStore[0]), learningItem(pickup[0])],
     });
   }
@@ -149,10 +149,10 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
     add({
       id: 'payment-installments',
       severity: 'high',
-      topic: 'Pix/cartÃ£o Ã— parcelamento',
+      topic: 'Pix/cartão x parcelamento',
       explanation:
-        'Uma fonte fala em 10x/parcelado; outra diz que o pagamento Ã© sÃ³ Pix ou cartÃ£o por link. A IA pode responder as duas coisas.',
-      suggestion: 'Defina a polÃ­tica real (Pix, cartÃ£o Ã  vista, 10x sem juros...) e atualize o aprendizado e a resposta rÃ¡pida /pagamento.',
+        'Uma fonte fala em 10x/parcelado; outra diz que o pagamento é só Pix ou cartão por link. A IA pode responder as duas coisas.',
+      suggestion: 'Defina a política real (Pix, cartão à vista, 10x sem juros...) e atualize o aprendizado e a resposta rápida /pagamento.',
       items: [
         ...(onlyPixCard.length > 0 ? [learningItem(onlyPixCard[0])] : []),
         ...(noInstallments.length > 0 ? [learningItem(noInstallments[0])] : []),
@@ -161,7 +161,7 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
               {
                 source: 'quick_reply' as const,
                 id: quickReplies.find((item) => /10x|parcel/.test(quickReplyText(item)))!.id,
-                title: 'Resposta rÃ¡pida /pagamento',
+                title: 'Resposta rápida /pagamento',
                 excerpt: excerpt(quickReplies.find((item) => /10x|parcel/.test(quickReplyText(item)))!.content),
               },
             ]
@@ -171,7 +171,7 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
   }
 
   // ------------------------------------------------------------
-  // 3) Frete grÃ¡tis Ã— taxa / prazo
+  // 3) Frete grátis x taxa / prazo
   // ------------------------------------------------------------
   const fee = learningsWith(/(taxa|frete cobrado|cobrado)/).filter((item) =>
     /(maiobao|paco|grande ilha|entrega|bairro)/.test(learningText(item)),
@@ -185,10 +185,10 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
     add({
       id: 'delivery-fee',
       severity: 'medium',
-      topic: 'Frete grÃ¡tis Ã— taxa',
+      topic: 'Frete grátis x taxa',
       explanation:
-        'HÃ¡ uma regra de taxa para uma regiÃ£o e uma promessa de frete grÃ¡tis acima de R$ 350 na Grande Ilha. A IA pode prometer o que a outra regra cobra.',
-      suggestion: 'Defina por bairro/regiÃ£o: frete grÃ¡tis, taxa ou retirada. Atualize /envio e o aprendizado.',
+        'Há uma regra de taxa para uma região e uma promessa de frete grátis acima de R$ 350 na Grande Ilha. A IA pode prometer o que a outra regra cobra.',
+      suggestion: 'Defina por bairro/região: frete grátis, taxa ou retirada. Atualize /envio e o aprendizado.',
       items: [
         learningItem(fee[0]),
         freeShipping[0].content
@@ -197,7 +197,7 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
                 ? ('quick_reply' as const)
                 : ('learning' as const),
               id: freeShipping[0].id,
-              title: 'Frete grÃ¡tis',
+              title: 'Frete grátis',
               excerpt: excerpt(freeShipping[0].content),
             }
           : learningItem(fee[0]),
@@ -213,7 +213,7 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
       severity: 'medium',
       topic: 'Prazo de entrega',
       explanation: 'Uma regra promete mesmo dia/hoje; outra manda confirmar o prazo com a equipe.',
-      suggestion: 'Escolha uma polÃ­tica: prazo garantido ou confirmaÃ§Ã£o da equipe. Remova a promessa da regra antiga.',
+      suggestion: 'Escolha uma política: prazo garantido ou confirmação da equipe. Remova a promessa da regra antiga.',
       items: [learningItem(sameDay[0]), learningItem(noPromise[0])],
     });
   }
@@ -232,8 +232,8 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
       id: 'warranty-generalization',
       severity: 'high',
       topic: 'Garantia de 2 anos',
-      explanation: 'Uma regra diz que todas as malas tÃªm 2 anos; outra diz que sÃ³ a GrandBag tem.',
-      suggestion: 'Mantenha uma regra Ãºnica e cite a garantia por modelo/material.',
+      explanation: 'Uma regra diz que todas as malas têm 2 anos; outra diz que só a GrandBag tem.',
+      suggestion: 'Mantenha uma regra única e cite a garantia por modelo/material.',
       items: [learningItem(allWarranty[0]), learningItem(onlyGrandBag[0])],
     });
   }
@@ -249,8 +249,8 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
       id: 'material-generalization',
       severity: 'high',
       topic: 'Material das malas',
-      explanation: 'A base diz que todas sÃ£o polipropileno, mas o catÃ¡logo tem modelos ABS.',
-      suggestion: 'Corrija a regra para â€œGrandBag Ã© PP; BogotÃ¡/Holanda/CanadÃ¡ sÃ£o ABSâ€.',
+      explanation: 'A base diz que todas são polipropileno, mas o catálogo tem modelos ABS.',
+      suggestion: 'Corrija a regra para "GrandBag é PP; Bogotá/Holanda/Canadá são ABS".',
       items: [
         learningItem(allPolypropylene[0]),
         ...absProducts.slice(0, 2).map((product) => ({
@@ -273,8 +273,8 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
       id: 'tsa-conflict',
       severity: 'high',
       topic: 'Cadeado TSA',
-      explanation: 'Uma regra diz que todas as malas tÃªm TSA; outra diz que nÃ£o vem cadeado.',
-      suggestion: 'Defina por modelo se o cadeado Ã© integrado ou vendido separado.',
+      explanation: 'Uma regra diz que todas as malas têm TSA; outra diz que não vem cadeado.',
+      suggestion: 'Defina por modelo se o cadeado é integrado ou vendido separado.',
       items: [learningItem(allTsa[0]), learningItem(noTsa[0])],
     });
   }
@@ -293,8 +293,8 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
       id: 'size-conflict',
       severity: 'medium',
       topic: 'Tamanho das malas',
-      explanation: 'A base diz que sÃ³ trabalha com malas de bordo, mas hÃ¡ mala grande no catÃ¡logo.',
-      suggestion: 'Alinhe o catÃ¡logo e a regra: ou existe mala grande, ou remova do catÃ¡logo.',
+      explanation: 'A base diz que só trabalha com malas de bordo, mas há mala grande no catálogo.',
+      suggestion: 'Alinhe o catálogo e a regra: ou existe mala grande, ou remova do catálogo.',
       items: [
         learningItem(onlyBordo[0]),
         ...largeProducts.slice(0, 2).map((product) => ({
@@ -324,7 +324,7 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
       severity: 'medium',
       topic: 'Link do Grupo VIP',
       explanation:
-        'Existe uma regra para nÃ£o inventar link, mas nÃ£o hÃ¡ CTA ativo com link vÃ¡lido e o cadastro ainda estÃ¡ com link de exemplo. A IA tende a inventar.',
+        'Existe uma regra para não inventar link, mas não há CTA ativo com link válido e o cadastro ainda está com link de exemplo. A IA tende a inventar.',
       suggestion: 'Cadastre o link real e crie um CTA ativo com ele; ou oriente a IA a encaminhar para a consultora.',
       items: [
         learningItem(noLinkInvention[0]),
@@ -345,8 +345,8 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
       id: 'discount-conflict',
       severity: 'high',
       topic: 'Desconto/cupom',
-      explanation: 'Uma regra promete cupom/15â€“20%; outra proÃ­be prometer desconto.',
-      suggestion: 'Defina a polÃ­tica real de cupons e remova a regra contraditÃ³ria.',
+      explanation: 'Uma regra promete cupom/15-20%; outra proíbe prometer desconto.',
+      suggestion: 'Defina a política real de cupons e remova a regra contraditória.',
       items: [learningItem(coupon[0]), learningItem(noDiscount[0])],
     });
   }
@@ -363,15 +363,15 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
       severity: 'medium',
       topic: 'CTA do Grupo VIP',
       explanation:
-        'A configuraÃ§Ã£o base manda convidar para o Grupo VIP em toda resposta; o aprendizado de estilo diz para convidar sÃ³ no fechamento.',
+        'A configuração base manda convidar para o Grupo VIP em toda resposta; o aprendizado de estilo diz para convidar só no fechamento.',
       suggestion:
-        'Ajuste a estratÃ©gia de CTA na configuraÃ§Ã£o da IA ou remova o STYLE; o texto base tem mais peso que o aprendizado.',
+        'Ajuste a estratégia de CTA na configuração da IA ou remova o STYLE; o texto base tem mais peso que o aprendizado.',
       items: [
         {
           source: 'ai_config',
           id: aiConfig.id,
-          title: 'ConfiguraÃ§Ã£o de CTA',
-          excerpt: 'EstratÃ©gia atual: Grupo VIP em toda resposta.',
+          title: 'Configuração de CTA',
+          excerpt: 'Estratégia atual: Grupo VIP em toda resposta.',
         },
         learningItem(styleNoCta[0]),
       ],
@@ -379,7 +379,7 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
   }
 
   // ------------------------------------------------------------
-  // 8) Duplicatas de transferÃªncia humana
+  // 8) Duplicatas de transferência humana
   // ------------------------------------------------------------
   const handoff = learnings.filter((item) => {
     const title = normalize(item.title);
@@ -389,15 +389,15 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
     add({
       id: 'handoff-duplicate',
       severity: 'low',
-      topic: 'TransferÃªncia para humano',
-      explanation: 'HÃ¡ mais de uma regra sobre transferir para humano; isso pode soar repetitivo ou contraditÃ³rio.',
-      suggestion: 'Mantenha uma regra sÃ³ e arquive as demais.',
+      topic: 'Transferência para humano',
+      explanation: 'Há mais de uma regra sobre transferir para humano; isso pode soar repetitivo ou contraditório.',
+      suggestion: 'Mantenha uma regra só e arquive as demais.',
       items: handoff.slice(0, 4).map(learningItem),
     });
   }
 
   // ------------------------------------------------------------
-  // 9) Base legada Ã— playbook (mesmo tema, textos opostos)
+  // 9) Base legada x playbook (mesmo tema, textos opostos)
   // ------------------------------------------------------------
   const knowledgeText = (question: string, answer: string) => normalize(`${question}\n${answer}`);
   const legacyPayment = knowledge.filter((item) =>
@@ -407,9 +407,9 @@ export async function detectLearningConflicts(storeId: string): Promise<Learning
     add({
       id: 'knowledge-payment',
       severity: 'medium',
-      topic: 'Base legada Ã— playbook (pagamento)',
-      explanation: 'A base legada e o playbook falam de pagamento; confira se as condiÃ§Ãµes batem.',
-      suggestion: 'Alinhe a base legada e o playbook ou remova a informaÃ§Ã£o duplicada.',
+      topic: 'Base legada x playbook (pagamento)',
+      explanation: 'A base legada e o playbook falam de pagamento; confira se as condições batem.',
+      suggestion: 'Alinhe a base legada e o playbook ou remova a informação duplicada.',
       items: [
         {
           source: 'knowledge',
