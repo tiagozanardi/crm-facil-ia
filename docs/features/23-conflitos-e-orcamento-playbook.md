@@ -59,3 +59,6 @@ GET /api/learnings/conflicts
 - A resolução é uma **exceção/auditoria**: não entra no prompt da IA. Para a IA usar a explicação, o texto deve estar no aprendizado correspondente.
 - Teste real: `store-address` resolvido com “O endereço é apenas ponto de retirada; a loja é on-line.” → 6 → 5 conflitos ativos; reabrir → 6. Estado final: **6 ativos / 0 resolvidos**.
 - Pendência: agrupar conflitos relacionados (ex.: os dois de endereço) em uma única resolução.
+
+> Deploy limpo da tela de conflitos em 2026-12-08 (verificação).
+
