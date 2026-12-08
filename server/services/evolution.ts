@@ -17,10 +17,15 @@
  *  - `POST   /webhook/set/{name}`               (`{ webhook: { enabled, url, byEvents, base64, events, headers } }`)
  *  - `GET    /webhook/find/{name}`              (devolve o webhook **direto**, sem envelope `webhook`)
  *  - `POST   /message/sendText/{name}`          (`{ number, text }` — texto **plano**)
+ *  - `POST   /message/sendMedia/{name}`         (`{ number, mediatype, mimetype, caption, media }`)
  *
  * Pegadinha verificada na API real (2026-11-18): a documentação OpenAPI da 2.3.7 diz
  * `textMessage: { text }`, mas o validador do servidor exige `text` plano
  * (`400 instance requires property "text"`). O corpo abaixo já usa o formato que funciona.
+ *
+ * Contrato do `sendMedia` validado na instância real em 2026-12-08: `media` aceita **base64 puro**
+ * (sem o prefixo `data:`), `mediatype: "image"` e `mimetype: "image/jpeg"`; a resposta é `201` com
+ * `key.id` e `messageType: "imageMessage"`. Uma foto de ~16 KB levou ~5,4 s.
  *
  * Este módulo **não** grava no banco de dados do CRM (exceto `DevLog`) e **não** altera o schema.
  * As regras de negócio (criar lead, dedupe, pausa da IA) ficam nas ondas seguintes.
@@ -34,7 +39,13 @@ import { prisma } from '../db.js';
 // ------------------------------------------------------------
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+/** Upload de mídia é mais lento que texto (medido: ~5,4 s para uma foto pequena). */
+const MEDIA_TIMEOUT_MS = 30_000;
 const MAX_ERROR_TEXT = 400;
+/** Teto defensivo do base64 aceito pelo envio (o maior produto atual tem ~350 KB). */
+const MAX_MEDIA_BASE64 = 8_000_000;
+/** Legenda do WhatsApp: limite documentado de 1024 caracteres. */
+const MAX_CAPTION = 1_024;
 
 /**
  * Eventos assinados por instância (Onda 1).
@@ -475,6 +486,28 @@ export interface SendTextResult {
   raw: unknown;
 }
 
+export type EvolutionMediaType = 'image' | 'video' | 'document';
+
+export interface SendMediaInput {
+  /**
+   * Base64 puro, data URI (`data:image/jpeg;base64,...`) ou URL `http(s)`.
+   * O cliente remove o prefixo `data:` antes de enviar para a Evolution.
+   */
+  media: string;
+  /** Ex.: `image/jpeg`. Quando ausente, é lido do data URI (fallback `image/jpeg`). */
+  mimetype?: string;
+  caption?: string;
+  mediatype?: EvolutionMediaType;
+  fileName?: string;
+}
+
+export interface SendMediaResult extends SendTextResult {
+  mediaType: EvolutionMediaType;
+  mimetype: string;
+  /** Tamanho aproximado do arquivo em bytes (só para diagnóstico). */
+  mediaBytes: number;
+}
+
 export interface WebhookConfigInput {
   url: string;
   secret?: string;
@@ -882,5 +915,151 @@ export async function sendText(
     externalId: typeof raw.key?.id === 'string' ? raw.key.id : null,
     status: typeof raw.status === 'string' ? raw.status : null,
     raw,
+  };
+}
+
+interface NormalizedMedia {
+  media: string;
+  mimetype: string;
+  bytes: number;
+  isUrl: boolean;
+}
+
+/**
+ * Aceita data URI, base64 puro ou URL. A Evolution só quer o base64 **sem** o prefixo `data:`;
+ * URLs públicas são repassadas como estão. Rejeita payload vazio/grande demais antes de chamar a API.
+ */
+function normalizeMediaInput(input: SendMediaInput): NormalizedMedia {
+  const raw = (input.media ?? '').trim();
+  if (!raw) {
+    throw new EvolutionError('Mídia da mensagem é obrigatória.', {
+      code: 'INVALID_INPUT',
+      status: 400,
+      operation: 'sendMedia',
+    });
+  }
+
+  const dataUri = /^data:([a-z0-9.+/-]+);base64,([\s\S]+)$/i.exec(raw);
+  if (dataUri) {
+    const mimetype = (input.mimetype ?? dataUri[1] ?? 'image/jpeg').trim().toLowerCase();
+    const base64 = dataUri[2].replace(/\s+/g, '');
+    if (!base64) {
+      throw new EvolutionError('Data URI de mídia sem conteúdo base64.', {
+        code: 'INVALID_INPUT',
+        status: 400,
+        operation: 'sendMedia',
+      });
+    }
+    if (base64.length > MAX_MEDIA_BASE64) {
+      throw new EvolutionError(
+        `Mídia grande demais (${Math.round(base64.length / 1_024)} KB); limite de ${Math.round(
+          MAX_MEDIA_BASE64 / 1_024,
+        )} KB.`,
+        { code: 'INVALID_INPUT', status: 400, operation: 'sendMedia' },
+      );
+    }
+    const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+    return {
+      media: base64,
+      mimetype,
+      bytes: Math.floor((base64.length * 3) / 4) - padding,
+      isUrl: false,
+    };
+  }
+
+  if (/^https?:\/\//i.test(raw)) {
+    return {
+      media: raw,
+      mimetype: (input.mimetype ?? 'image/jpeg').trim().toLowerCase(),
+      bytes: 0,
+      isUrl: true,
+    };
+  }
+
+  const base64 = raw.replace(/\s+/g, '');
+  if (base64.length > 100 && /^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+    if (base64.length > MAX_MEDIA_BASE64) {
+      throw new EvolutionError('Mídia grande demais para o envio pelo WhatsApp.', {
+        code: 'INVALID_INPUT',
+        status: 400,
+        operation: 'sendMedia',
+      });
+    }
+    const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+    return {
+      media: base64,
+      mimetype: (input.mimetype ?? 'image/jpeg').trim().toLowerCase(),
+      bytes: Math.floor((base64.length * 3) / 4) - padding,
+      isUrl: false,
+    };
+  }
+
+  throw new EvolutionError(
+    'Formato de mídia não suportado. Use data URI, base64 ou URL http(s).',
+    { code: 'INVALID_INPUT', status: 400, operation: 'sendMedia' },
+  );
+}
+
+/**
+ * Envia uma mídia (foto) pela Evolution v2.3.7.
+ *
+ * Payload validado na instância real em 2026-12-08:
+ * `{ number, mediatype: "image", mimetype, caption, media: "<base64 puro>" }` → 201 + `key.id`.
+ * O `number` e o tamanho aparecem no log; o base64 e a legenda **nunca**.
+ */
+export async function sendMedia(
+  name: string,
+  number: string,
+  input: SendMediaInput,
+  context?: EvolutionLogContext,
+): Promise<SendMediaResult> {
+  const instanceName = assertInstanceName(name);
+  const normalizedNumber = toEvolutionNumber(number);
+  const mediaType: EvolutionMediaType = input.mediatype ?? 'image';
+  const media = normalizeMediaInput(input);
+
+  if (!normalizedNumber) {
+    throw new EvolutionError('Número do destinatário é obrigatório.', {
+      code: 'INVALID_INPUT',
+      status: 400,
+      operation: 'sendMedia',
+    });
+  }
+
+  const caption = (input.caption ?? '').trim().slice(0, MAX_CAPTION);
+  const timeoutMs = Math.max(getEvolutionConfig().timeoutMs, MEDIA_TIMEOUT_MS);
+
+  const raw = await evolutionRequest<{ key?: { id?: unknown }; status?: unknown }>({
+    method: 'POST',
+    path: `/message/sendMedia/${encodeURIComponent(instanceName)}`,
+    operation: 'sendMedia',
+    body: {
+      number: normalizedNumber,
+      mediatype: mediaType,
+      mimetype: media.mimetype,
+      ...(caption ? { caption } : {}),
+      media: media.media,
+      ...(input.fileName ? { fileName: input.fileName } : {}),
+    },
+    context,
+    timeoutMs,
+    logMetadata: {
+      instance: instanceName,
+      number: maskPhone(normalizedNumber),
+      mediaType,
+      mimetype: media.mimetype,
+      mediaBytes: media.bytes,
+      mediaIsUrl: media.isUrl,
+      captionLength: caption.length,
+    },
+  });
+
+  return {
+    externalId: typeof raw.key?.id === 'string' ? raw.key.id : null,
+    status: typeof raw.status === 'string' ? raw.status : null,
+    raw,
+    mediaType,
+    mimetype: media.mimetype,
+    mediaBytes: media.bytes,
   };
 }

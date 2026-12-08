@@ -51,6 +51,55 @@ productsRouter.get('/', async (req, res) => {
   }
 });
 
+// GET /api/products/:id/image - Serve a foto do produto para o chat.
+// A `Message.mediaUrl` guarda este caminho (curto) em vez do base64: o polling de 5s do chat
+// não pode baixar centenas de KB por mensagem. Protegido por sessão e escopo `storeId`.
+productsRouter.get('/:id/image', async (req, res) => {
+  try {
+    const store = getRequestStore(req);
+    const id = String(req.params.id);
+
+    const product = await prisma.product.findFirst({
+      where: { id, storeId: store.id },
+      select: { imageUrl: true },
+    });
+
+    if (!product) {
+      return res.status(404).json({ error: 'Produto não encontrado.' });
+    }
+
+    const image = (product.imageUrl ?? '').trim();
+    const dataUri = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(image);
+
+    if (dataUri) {
+      const [, mime, base64] = dataUri;
+      const buffer = Buffer.from(base64, 'base64');
+      if (!buffer.length) {
+        return res.status(404).json({ error: 'Produto sem foto válida.' });
+      }
+      res.setHeader('Content-Type', mime.toLowerCase());
+      res.setHeader('Content-Length', String(buffer.length));
+      // Curto o suficiente para acompanhar trocas de foto no catálogo, longo o bastante para o chat.
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.send(buffer);
+    }
+
+    if (/^https?:\/\//i.test(image)) {
+      return res.redirect(302, image);
+    }
+
+    if (image.startsWith('/')) {
+      return res.redirect(302, image);
+    }
+
+    return res.status(404).json({ error: 'Produto sem foto.' });
+  } catch (error: any) {
+    console.error('Erro ao servir foto do produto:', error);
+    res.status(500).json({ error: error?.message || 'Falha ao servir foto do produto' });
+  }
+});
+
 // POST /api/products - Cadastra novo produto (ADMIN)
 productsRouter.post('/', requireRole(Role.ADMIN), async (req, res) => {
   try {

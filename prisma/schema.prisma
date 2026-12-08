@@ -220,7 +220,8 @@ model Message {
   conversationId String
   sender         MessageSender
   text           String         @db.Text
-  mediaUrl       String?
+  mediaUrl       String?        // URL curta da mídia (ex.: /api/products/:id/image), nunca base64
+  mediaType      String?        // "image" quando a mensagem é uma foto enviada pelo WhatsApp
   externalId     String?        @unique // key.id do WhatsApp (dedupe e correlação de status)
   status         MessageStatus  @default(SENT)
   error          String?        // motivo da falha de envio

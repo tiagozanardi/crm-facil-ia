@@ -31,6 +31,7 @@ import {
   connectionState,
   isEvolutionEnabled,
   maskPhone,
+  sendMedia,
   sendText,
 } from './evolution.js';
 import { resumeAIForLead } from './leadState.js';
@@ -255,6 +256,81 @@ export async function deliverOutboundMessage(
   }
 }
 
+export interface DeliverMediaInput {
+  storeId: string;
+  instance: WhatsAppInstance | null;
+  /** Quando informado, o status/externalId/erro são gravados nesta `Message`. */
+  messageId?: string;
+  phoneE164: string | null;
+  /** Data URI, base64 puro ou URL http(s). */
+  media: string;
+  mimetype?: string;
+  /** Legenda curta (ex.: nome + preço/Pix). */
+  caption?: string;
+  /** Origem para o `DevLog` (ex.: "Chat do lead"). */
+  source: string;
+  /** Produto da foto — só para diagnóstico no `DevLog`. */
+  productId?: string;
+  verifiedConnection?: boolean;
+}
+
+/**
+ * Envia uma foto já gravada no banco. Nunca lança: uma falha de mídia **não** derruba o texto.
+ * A `Message` correspondente vira SENT (+ externalId) ou FAILED (+ error).
+ */
+export async function deliverOutboundMedia(
+  input: DeliverMediaInput,
+): Promise<OutboundDelivery> {
+  if (!isEvolutionEnabled()) {
+    return { attempted: false, status: 'SKIPPED', reason: 'sending-disabled' };
+  }
+
+  if (!input.phoneE164) {
+    return { attempted: false, status: 'SKIPPED', reason: 'no-phone' };
+  }
+
+  if (!(input.media ?? '').trim()) {
+    return { attempted: false, status: 'SKIPPED', reason: 'empty-media' };
+  }
+
+  const instance = input.instance;
+  if (!instance) {
+    return { attempted: false, status: 'SKIPPED', reason: 'no-instance' };
+  }
+
+  const connection = input.verifiedConnection
+    ? ({ ok: true } as const)
+    : await ensureConnected(instance, input.storeId);
+  if (!connection.ok) {
+    return { attempted: false, status: 'SKIPPED', reason: connection.reason };
+  }
+
+  try {
+    const result = await sendMedia(
+      instance.instanceName,
+      input.phoneE164,
+      {
+        media: input.media,
+        mimetype: input.mimetype,
+        caption: input.caption,
+      },
+      { storeId: input.storeId, source: input.source },
+    );
+    await markSent(input.messageId, result.externalId);
+    return { attempted: true, status: 'SENT', externalId: result.externalId };
+  } catch (error) {
+    const message = errorText(error);
+    await markFailed(input.messageId, message);
+    await logFlow(input.storeId, 'ERROR', `Falha ao enviar foto pelo WhatsApp: ${message}`, {
+      origin: input.source,
+      productId: input.productId ?? null,
+      messageId: input.messageId ?? null,
+      phone: input.phoneE164 ? maskPhone(input.phoneE164) : null,
+    });
+    return { attempted: true, status: 'FAILED', error: message };
+  }
+}
+
 // ------------------------------------------------------------
 // Corrida do eco (`fromMe` antes do externalId)
 // ------------------------------------------------------------
@@ -322,6 +398,8 @@ export interface AutoReplyOutcome {
   skippedReason?: string;
   messageId?: string;
   tokensUsed?: number;
+  /** Texto efetivamente enviado — a Fase 2 usa para detectar cotação e anexar foto. */
+  responseText?: string;
   latencyMs: number;
 }
 
@@ -501,7 +579,13 @@ export async function maybeAutoReplyToTestNumber(
 
   if (delivery.status === 'SENT') {
     return finish(
-      { attempted: true, sent: true, messageId: created.id, tokensUsed: generated.tokensUsed },
+      {
+        attempted: true,
+        sent: true,
+        messageId: created.id,
+        tokensUsed: generated.tokensUsed,
+        responseText: text,
+      },
       'INFO',
       `Modo teste · IA respondeu automaticamente para ${maskPhone(input.phoneE164)}.`,
     );

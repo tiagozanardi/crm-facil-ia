@@ -301,9 +301,10 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 | `id` | text | — | cuid | PK |
 | `conversationId` | text | — | — | FK → `conversations.id` (CASCADE). |
 | `sender` | enum `MessageSender` | — | — | Quem enviou: `CLIENT` (cliente), `AI` (agente virtual) ou `AGENT` (atendente humano). |
-| `text` | text | — | — | Conteúdo da mensagem. |
-| `mediaUrl` | text | sim | — | URL de mídia. **Campo preparado, ainda não usado** (o chat não envia/renderiza imagem). |
-| `externalId` | text | sim | — | **Unique.** `key.id` do WhatsApp (webhook e envio). É a chave de dedupe das reentregas e da correlação dos ticks. Sem ele, o webhook **descarta** a mensagem. |
+| `text` | text | — | — | Conteúdo da mensagem. Em mensagem de foto, é a **legenda curta** (nome + preço/Pix). |
+| `mediaUrl` | text | sim | — | URL curta da mídia enviada. Hoje as fotos de produto usam `/api/products/:id/image` (servido com sessão e `storeId`). **Nunca** guarda base64: o chat faz polling de 5 s. |
+| `mediaType` | text | sim | — | `image` quando a mensagem é uma foto de produto enviada pelo WhatsApp; `null` para texto. |
+| `externalId` | text | sim | — | **Unique.** `key.id` do WhatsApp (webhook e envio). É a chave de dedupe das reentregas e da correlação dos ticks. Sem ele, o webhook **descarta** a mensagem. Funciona igual para texto e mídia (`MESSAGES_UPDATE` casa pelo id da imagem). |
 | `status` | enum `MessageStatus` | — | `SENT` | `PENDING → SENT → DELIVERED → READ`, ou `FAILED`. O envio do S4 nasce `PENDING` e vira `SENT` (com `externalId`) ou `FAILED` (com `error`). |
 | `error` | text | sim | — | Motivo da falha de envio (só quando `status = FAILED`). |
 | `delivered` | boolean | — | `true` | Se a mensagem chegou ao destino. Com o envio real, mensagens `PENDING`/`FAILED` ficam `false`. |
@@ -809,7 +810,7 @@ npx prisma db seed          # ATENÇÃO: apaga e recria TODOS os dados da loja p
 | `users.passwordHash` | Sem senha local (login é por convite + Google) |
 | `users.role` | **Usado desde a Fase 17** (`requireRole` no backend e UI por papel) |
 | `users.googleId` / `avatarUrl` / `lastLoginAt` | **Usados desde a Fase 17** (primeiro login com Google) |
-| `messages.mediaUrl` | Sem upload/render de mídia |
+| `messages.mediaUrl` / `mediaType` | **Usados desde a feature de fotos** (URL curta `/api/products/:id/image`; sem base64 no banco) |
 | `messages.delivered` | Sem confirmação real de entrega |
 | `messages.isLearned` | Usado pelo feedback novo (👍/✏️); o botão legado de ensinar ainda não marca |
 | `ai_learnings.importId`, `knowledge_imports` | Usados pela importação de conversas; lotes ficam vazios fora de importações |

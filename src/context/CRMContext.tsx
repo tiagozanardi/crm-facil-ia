@@ -105,7 +105,12 @@ interface CRMContextType {
   conversations: Record<string, ChatConversation>;
   selectedChatLeadId: string | null;
   setSelectedChatLeadId: (id: string | null) => void;
-  sendMessage: (leadId: string, text: string, sender: 'client' | 'ai' | 'agent') => void;
+  sendMessage: (
+    leadId: string,
+    text: string,
+    sender: 'client' | 'ai' | 'agent',
+    productIds?: string[],
+  ) => void;
   /**
    * Reconsulta `GET /api/conversations` e mescla no estado (S5b). Usado pelo polling de 5 s do
    * chat, que só roda com a aba visível. `silent` evita toast em falha de background.
@@ -611,7 +616,39 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const sendMessage = (leadId: string, text: string, sender: 'client' | 'ai' | 'agent') => {
+  /** Acrescenta mensagens de mídia devolvidas pela API sem duplicar o que o polling já trouxe. */
+  const appendPersistedMessages = (leadId: string, messages: ChatMessage[]) => {
+    if (messages.length === 0) return;
+
+    setConversations(prev => {
+      const conversation = prev[leadId];
+      if (!conversation) return prev;
+
+      const storedIds = new Set(conversation.messages.map(item => item.id));
+      const fresh = messages.filter(item => !storedIds.has(item.id));
+      if (fresh.length === 0) return prev;
+
+      const merged = [...conversation.messages, ...fresh];
+      const last = merged[merged.length - 1];
+
+      return {
+        ...prev,
+        [leadId]: {
+          ...conversation,
+          messages: merged,
+          lastMessage: last?.text ?? conversation.lastMessage,
+          lastTime: last?.timestamp ?? conversation.lastTime
+        }
+      };
+    });
+  };
+
+  const sendMessage = (
+    leadId: string,
+    text: string,
+    sender: 'client' | 'ai' | 'agent',
+    productIds?: string[],
+  ) => {
     // Sufixo aleatório evita colisão quando duas mensagens saem no mesmo milissegundo.
     const tempId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newMsg: ChatMessage = {
@@ -628,10 +665,18 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // Persiste no PostgreSQL (se o backend estiver offline, a UI continua funcionando)
     apiService
-      .sendLeadMessage(leadId, text, sender)
+      .sendLeadMessage(leadId, text, sender, productIds)
       .then((result) => {
         replaceMessage(leadId, tempId, result.message);
+        appendPersistedMessages(leadId, result.mediaMessages ?? []);
         notifyOutboundDelivery(result.delivery, addNotification);
+
+        const failedMedia = (result.mediaDeliveries ?? []).filter(item => item.status === 'FAILED');
+        if (failedMedia.length > 0) {
+          addNotification(
+            `⚠️ ${failedMedia.length} foto(s) do orçamento não chegaram pelo WhatsApp; o texto foi enviado.`,
+          );
+        }
       })
       .catch(err => {
         console.warn('Falha ao persistir mensagem na API:', err);
@@ -709,10 +754,17 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (result.persisted && result.message) {
       appendMessage(leadId, result.message);
+      appendPersistedMessages(leadId, result.mediaMessages ?? []);
     }
 
     // Envio real (S4): avisa quando a mensagem ficou registrada mas não saiu pelo WhatsApp.
     notifyOutboundDelivery(result.delivery, addNotification);
+    const failedPhotos = (result.mediaDeliveries ?? []).filter(item => item.status === 'FAILED');
+    if (failedPhotos.length > 0) {
+      addNotification(
+        `⚠️ ${failedPhotos.length} foto(s) da cotação não chegaram pelo WhatsApp; o texto foi enviado.`,
+      );
+    }
 
     setDevLogs(prev => [
       {

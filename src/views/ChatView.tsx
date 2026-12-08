@@ -35,7 +35,7 @@ const CHAT_POLL_INTERVAL_MS = 5_000;
 const STICK_TO_BOTTOM_PX = 80;
 
 /** Ticks de entrega reais (S4/S5b) para mensagens da IA/atendente. */
-function renderMessageStatus(status?: ChatMessage['status']) {
+function renderMessageStatus(status?: ChatMessage['status'], error?: string | null) {
   switch (status) {
     case 'PENDING':
       return (
@@ -63,13 +63,25 @@ function renderMessageStatus(status?: ChatMessage['status']) {
       );
     case 'FAILED':
       return (
-        <span title="Falha ao enviar pelo WhatsApp" aria-label="Falha no envio" className="text-red-200">
+        <span
+          title={error ? `Falha ao enviar: ${error}` : 'Falha ao enviar pelo WhatsApp'}
+          aria-label="Falha no envio"
+          className="text-red-200"
+        >
           <AlertCircle className="w-3 h-3" />
         </span>
       );
     default:
       return null;
   }
+}
+
+/** Limite de fotos por orçamento (mesmo limite validado no backend). */
+const MAX_PROPOSAL_PHOTOS = 3;
+
+/** Bloco de proposta de um produto (texto que já existia, reaproveitado na multi-seleção). */
+function buildProductProposalText(p: Product): string {
+  return `✨ *${p.name}*\n📏 Medidas: ${p.dimensions || 'Padrão'}\n🎨 Cores disponíveis: ${p.colors.join(', ')}\n💰 Valor: R$ ${p.price.toFixed(2)}${p.pixPrice ? ` (ou R$ ${p.pixPrice.toFixed(2)} à vista no Pix com 7% OFF)` : ''}\n📦 Temos pronta entrega na nossa loja! Deseja que eu reserve para você?`;
 }
 
 export const ChatView: React.FC = () => {
@@ -99,6 +111,10 @@ export const ChatView: React.FC = () => {
   const [searchPhone, setSearchPhone] = useState('');
   const [showQuickRepliesModal, setShowQuickRepliesModal] = useState(false);
   const [showProductsModal, setShowProductsModal] = useState(false);
+  /** Produtos marcados no modal (rascunho, máx. 3). */
+  const [selectedProducts, setSelectedProducts] = useState<Product[]>([]);
+  /** Produtos que serão enviados com a próxima mensagem (texto + fotos). */
+  const [pendingProducts, setPendingProducts] = useState<Product[]>([]);
   const [learningMessageId, setLearningMessageId] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
@@ -215,8 +231,15 @@ export const ChatView: React.FC = () => {
     if (e) e.preventDefault();
     if (!inputMessage.trim() || !activeLead) return;
 
-    sendMessage(activeLead.id, inputMessage.trim(), 'agent');
+    const productIds = pendingProducts.map((product) => product.id);
+    sendMessage(
+      activeLead.id,
+      inputMessage.trim(),
+      'agent',
+      productIds.length > 0 ? productIds : undefined,
+    );
     setInputMessage('');
+    setPendingProducts([]);
   };
 
   const handleApplyQuickReply = (text: string) => {
@@ -224,10 +247,34 @@ export const ChatView: React.FC = () => {
     setShowQuickRepliesModal(false);
   };
 
-  const handleInsertProduct = (p: Product) => {
-    const text = `✨ *${p.name}*\n📏 Medidas: ${p.dimensions || 'Padrão'}\n🎨 Cores disponíveis: ${p.colors.join(', ')}\n💰 Valor: R$ ${p.price.toFixed(2)}${p.pixPrice ? ` (ou R$ ${p.pixPrice.toFixed(2)} à vista no Pix com 7% OFF)` : ''}\n📦 Temos pronta entrega na nossa loja! Deseja que eu reserve para você?`;
-    setInputMessage(text);
+  const openProductsModal = () => {
+    setSelectedProducts(pendingProducts);
+    setShowProductsModal(true);
+  };
+
+  /** Marca/desmarca produto no modal, respeitando o limite de 3 fotos. */
+  const toggleProductSelection = (product: Product) => {
+    setSelectedProducts((prev) => {
+      const already = prev.some((item) => item.id === product.id);
+      if (already) return prev.filter((item) => item.id !== product.id);
+      if (prev.length >= MAX_PROPOSAL_PHOTOS) {
+        addNotification(`Máximo de ${MAX_PROPOSAL_PHOTOS} fotos por orçamento.`);
+        return prev;
+      }
+      return [...prev, product];
+    });
+  };
+
+  /** Monta a proposta: texto formatado + lista de fotos que o envio vai carregar. */
+  const handleApplyProductProposal = () => {
+    if (selectedProducts.length === 0) return;
+    setPendingProducts(selectedProducts);
+    setInputMessage(selectedProducts.map(buildProductProposalText).join('\n\n———\n\n'));
     setShowProductsModal(false);
+  };
+
+  const removePendingProduct = (productId: string) => {
+    setPendingProducts((prev) => prev.filter((product) => product.id !== productId));
   };
 
   const handleTeachAI = (msgText: string, msgId: string) => {
@@ -411,7 +458,7 @@ export const ChatView: React.FC = () => {
 
       {/* COLUNA DIREITA: CONVERSA ATIVA */}
       {activeLead ? (
-        <div className={`flex-1 flex flex-col bg-[#FAF9F6] ${!selectedChatLeadId && 'hidden md:flex'}`}>
+        <div className={`flex-1 min-w-0 flex flex-col bg-[#FAF9F6] ${!selectedChatLeadId && 'hidden md:flex'}`}>
           
           {/* Top Bar da Conversa */}
           <div className="p-3 bg-white border-b border-gray-200 flex items-center justify-between shadow-xs">
@@ -532,6 +579,7 @@ export const ChatView: React.FC = () => {
               const isClient = msg.sender === 'client';
               const isAi = msg.sender === 'ai';
               const isAgent = msg.sender === 'agent';
+              const isMedia = msg.mediaType === 'image' && Boolean(msg.mediaUrl);
 
               return (
                 <div
@@ -553,15 +601,36 @@ export const ChatView: React.FC = () => {
                       </span>
                       <span className="flex items-center gap-1">
                         {msg.timestamp}
-                        {!isClient && renderMessageStatus(msg.status)}
+                        {!isClient && renderMessageStatus(msg.status, msg.error)}
                       </span>
                     </div>
 
-                    {/* Texto da Mensagem */}
-                    <p className="leading-relaxed whitespace-pre-wrap">{msg.text}</p>
+                    {/* Foto do produto (MVP): mídia enviada junto com a proposta. */}
+                    {isMedia && msg.mediaUrl && (
+                      <img
+                        src={msg.mediaUrl}
+                        alt={msg.text ? `Foto: ${msg.text}` : 'Foto do produto'}
+                        loading="lazy"
+                        className="mb-2 w-auto max-w-full max-h-64 rounded-xl border border-black/10 bg-white object-contain"
+                        onError={(e) => {
+                          const image = e.currentTarget;
+                          image.onerror = null;
+                          image.src = '/logo-malas-slz.jpg';
+                        }}
+                      />
+                    )}
+
+                    {/* Texto da Mensagem (na mídia, é a legenda curta) */}
+                    {msg.text && <p className="leading-relaxed whitespace-pre-wrap">{msg.text}</p>}
+
+                    {!isClient && msg.status === 'FAILED' && msg.error && (
+                      <p className="mt-2 text-[10px] leading-snug text-red-100">
+                        Falha no envio: {msg.error}
+                      </p>
+                    )}
 
                     {/* Feedback da IA (Fase 16 / fatia B): 👍 usar sempre · ✏️ corrigir */}
-                    {isAi && (
+                    {isAi && !isMedia && (
                       <div className="mt-2 pt-1.5 border-t border-white/20 flex items-center justify-between gap-2 text-[10px]">
                         <div className="flex items-center gap-2.5">
                           <button
@@ -603,7 +672,7 @@ export const ChatView: React.FC = () => {
                     )}
 
                     {/* Recurso de Aprendizado da IA: Quando o humano respondeu (ADMIN) */}
-                    {isAgent && canAdmin && (
+                    {isAgent && canAdmin && !isMedia && (
                       <div className="mt-2 pt-1.5 border-t border-white/20 flex items-center justify-between text-[10px]">
                         <button
                           onClick={() => handleTeachAI(msg.text, msg.id)}
@@ -655,7 +724,7 @@ export const ChatView: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setShowProductsModal(true)}
+                onClick={openProductsModal}
                 className="shrink-0 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold border border-emerald-200 hover:bg-emerald-100 flex items-center gap-1 transition-colors"
               >
                 <Package className="w-3 h-3 text-emerald-600" />
@@ -674,6 +743,48 @@ export const ChatView: React.FC = () => {
                 </button>
               ))}
             </div>
+
+            {/* Fotos que serão enviadas com esta proposta (fila do orçamento) */}
+            {pendingProducts.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pb-2">
+                <span className="text-[10px] font-bold text-emerald-800 flex items-center gap-1">
+                  <Package className="w-3 h-3" />
+                  {pendingProducts.length} foto(s) serão enviadas:
+                </span>
+                {pendingProducts.map((product) => (
+                  <span
+                    key={product.id}
+                    className="inline-flex items-center gap-1 pl-1 pr-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] text-emerald-800"
+                  >
+                    <img
+                      src={product.imageUrl}
+                      alt=""
+                      className="w-4 h-4 rounded-full object-cover bg-white"
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = '/logo-malas-slz.jpg';
+                      }}
+                    />
+                    <span className="max-w-[120px] truncate">{product.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => removePendingProduct(product.id)}
+                      className="rounded-full text-emerald-700 hover:text-emerald-950 hover:bg-emerald-100 p-0.5"
+                      title={`Não enviar a foto de ${product.name}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setPendingProducts([])}
+                  className="text-[10px] text-gray-500 underline hover:text-gray-700"
+                >
+                  limpar fotos
+                </button>
+              </div>
+            )}
 
             {/* Formulário de Envio */}
             <form onSubmit={handleSendHumanMessage} className="flex items-center gap-2 mt-1">
@@ -747,14 +858,19 @@ export const ChatView: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL DE SELEÇÃO DE PRODUTO DO ESTOQUE */}
+      {/* MODAL DE SELEÇÃO DE PRODUTOS PARA A PROPOSTA (texto + fotos) */}
       {showProductsModal && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-xl w-full p-5 shadow-2xl border border-gray-200 max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2">
                 <Package className="w-5 h-5 text-emerald-600" />
-                <h3 className="text-sm font-bold text-gray-900">Selecionar Produto do Estoque para Enviar</h3>
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">Montar proposta com fotos</h3>
+                  <p className="text-[10px] text-gray-500">
+                    Até {MAX_PROPOSAL_PHOTOS} produtos. O texto vai primeiro; as fotos saem em seguida.
+                  </p>
+                </div>
               </div>
               <button 
                 onClick={() => setShowProductsModal(false)}
@@ -765,46 +881,78 @@ export const ChatView: React.FC = () => {
             </div>
 
             <p className="text-xs text-gray-500 py-2">
-              Clique em um produto abaixo para montar a proposta formatada com foto, medidas e valor Pix direto no chat:
+              Marque um ou mais produtos. A proposta formatada (medidas, cores e valor Pix) preenche o
+              campo e as fotos são enviadas junto com o texto:
             </p>
 
             <div className="flex-1 overflow-y-auto py-2 space-y-2.5">
-              {products.map((p) => (
-                <div 
-                  key={p.id}
-                  onClick={() => handleInsertProduct(p)}
-                  className="p-3 rounded-xl border border-gray-200 hover:border-emerald-500 hover:bg-emerald-50/30 cursor-pointer transition-all flex items-center gap-3 group"
-                >
-                  <img 
-                    src={p.imageUrl} 
-                    alt={p.name} 
-                    className="w-14 h-14 rounded-lg object-cover border border-gray-200 shrink-0" 
-                    onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/logo-malas-slz.jpg'; }}
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-xs font-bold text-gray-900 truncate group-hover:text-emerald-700">{p.name}</h4>
-                      <span className="text-xs font-extrabold text-graphite-900">R$ {p.price.toFixed(2)}</span>
+              {products.map((p) => {
+                const selectedIndex = selectedProducts.findIndex((item) => item.id === p.id);
+                const selected = selectedIndex >= 0;
+
+                return (
+                  <div
+                    key={p.id}
+                    onClick={() => toggleProductSelection(p)}
+                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center gap-3 group ${
+                      selected
+                        ? 'border-emerald-500 bg-emerald-50/60 ring-1 ring-emerald-200'
+                        : 'border-gray-200 hover:border-emerald-500 hover:bg-emerald-50/30'
+                    }`}
+                  >
+                    <div
+                      className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 text-[10px] font-bold ${
+                        selected
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'border-gray-300 text-transparent bg-white'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {selected ? selectedIndex + 1 : '•'}
                     </div>
-                    <div className="text-[11px] text-gray-500 truncate mt-0.5">{p.dimensions || p.category}</div>
-                    <div className="flex items-center justify-between mt-1 text-[10px]">
-                      <span className="text-emerald-700 font-bold">Pix: R$ {p.pixPrice?.toFixed(2)}</span>
-                      <span className={`px-1.5 py-0.2 rounded font-semibold ${p.stock > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
-                        {p.stock} un. em estoque
-                      </span>
+                    <img
+                      src={p.imageUrl}
+                      alt={p.name}
+                      className="w-14 h-14 rounded-lg object-cover border border-gray-200 shrink-0"
+                      onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = '/logo-malas-slz.jpg'; }}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold text-gray-900 truncate group-hover:text-emerald-700">{p.name}</h4>
+                        <span className="text-xs font-extrabold text-graphite-900 shrink-0">R$ {p.price.toFixed(2)}</span>
+                      </div>
+                      <div className="text-[11px] text-gray-500 truncate mt-0.5">{p.dimensions || p.category}</div>
+                      <div className="flex items-center justify-between mt-1 text-[10px]">
+                        <span className="text-emerald-700 font-bold">Pix: R$ {p.pixPrice?.toFixed(2)}</span>
+                        <span className={`px-1.5 py-0.2 rounded font-semibold ${p.stock > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+                          {p.stock} un. em estoque
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
-            <div className="pt-3 border-t border-gray-100 flex justify-end">
-              <button
-                onClick={() => setShowProductsModal(false)}
-                className="px-4 py-1.5 rounded-lg bg-gray-100 text-gray-700 text-xs font-semibold hover:bg-gray-200"
-              >
-                Cancelar
-              </button>
+            <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+              <span className="text-[11px] text-gray-500">
+                {selectedProducts.length}/{MAX_PROPOSAL_PHOTOS} selecionado(s)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setShowProductsModal(false)}
+                  className="px-4 py-1.5 rounded-lg bg-gray-100 text-gray-700 text-xs font-semibold hover:bg-gray-200"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={handleApplyProductProposal}
+                  disabled={selectedProducts.length === 0}
+                  className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Inserir proposta ({selectedProducts.length})
+                </button>
+              </div>
             </div>
           </div>
         </div>

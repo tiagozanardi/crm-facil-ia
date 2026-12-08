@@ -56,6 +56,14 @@ export interface ChatMessage {
   delivered?: boolean;
   read?: boolean;
   isLearned?: boolean; // Se foi adicionado ao conhecimento da IA
+  /** Foto enviada no WhatsApp: URL curta (`/api/products/:id/image`). Nunca base64. */
+  mediaUrl?: string | null;
+  /** `image` quando a mensagem é uma foto de produto. */
+  mediaType?: string | null;
+  /** `key.id` do WhatsApp para correlação dos ticks (diagnóstico). */
+  externalId?: string | null;
+  /** Motivo da falha de envio (quando `status = FAILED`). */
+  error?: string | null;
 }
 
 export interface ChatConversation {

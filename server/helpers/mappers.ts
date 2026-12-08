@@ -169,6 +169,10 @@ type MessageRow = {
   createdAt: Date;
   read: boolean;
   isLearned: boolean;
+  mediaUrl?: string | null;
+  mediaType?: string | null;
+  externalId?: string | null;
+  error?: string | null;
 };
 
 /** Serializa uma Message do Prisma no formato consumido pelo chat. */
@@ -182,5 +186,9 @@ export function formatMessage(message: MessageRow) {
     sentAt: message.createdAt.toISOString(),
     read: message.read,
     isLearned: message.isLearned,
+    mediaUrl: message.mediaUrl ?? null,
+    mediaType: message.mediaType ?? null,
+    externalId: message.externalId ?? null,
+    error: message.error ?? null,
   };
 }

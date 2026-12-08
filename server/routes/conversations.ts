@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { MessageSender, MessageStatus } from '@prisma/client';
+import { MessageSender, MessageStatus, type Product } from '@prisma/client';
 import { prisma } from '../db.js';
 import { getRequestStore } from '../helpers/tenant.js';
 import {
@@ -18,6 +18,9 @@ import {
 } from '../services/leadState.js';
 import { isEvolutionEnabled } from '../services/evolution.js';
 import { deliverOutboundMessage, type OutboundDelivery } from '../services/whatsappFlow.js';
+import { getProductMedia, MAX_PROPOSAL_PHOTOS } from '../services/productMedia.js';
+import { sendProductPhotoBatch } from '../services/productPhotoBatch.js';
+import { findQuotedProductsForPhotos } from '../services/quotePhotos.js';
 import {
   assertApiKeyConfigured,
   generateAIReply,
@@ -44,6 +47,10 @@ type ConversationWithMessages = {
     createdAt: Date;
     read: boolean;
     isLearned: boolean;
+    mediaUrl: string | null;
+    mediaType: string | null;
+    externalId: string | null;
+    error: string | null;
   }>;
 };
 
@@ -119,20 +126,57 @@ conversationsRouter.get('/:leadId', async (req, res) => {
 // POST /api/conversations/:leadId/messages - Grava mensagem (cliente, IA ou atendente)
 // S4: com EVOLUTION_ENABLED=true e número disponível, a mensagem do atendente/IA é enviada
 // pelo WhatsApp. A `Message` nasce PENDING e vira SENT (+ externalId) ou FAILED (+ error).
+// Fotos (MVP): `productIds` (até 3, mesma loja) envia o texto e depois uma foto por produto,
+// com legenda curta. Falha de uma foto vira FAILED + error + DevLog e NÃO derruba o texto.
 conversationsRouter.post('/:leadId/messages', async (req, res) => {
   try {
     const store = getRequestStore(req);
     const { leadId } = req.params;
-    const { text, sender = 'agent' } = req.body ?? {};
+    const { text, sender = 'agent', productIds } = req.body ?? {};
 
     if (!text || typeof text !== 'string' || text.trim() === '') {
       return res.status(400).json({ error: 'Campo "text" é obrigatório.' });
     }
 
-    const conversation = await ensureConversationForLead(store.id, leadId);
     const prismaSender = toPrismaSender(sender);
     const cleanText = text.trim();
     const now = new Date();
+
+    // Valida a proposta de fotos ANTES de gravar qualquer coisa (evita texto órfão em erro 400).
+    let proposalProducts: Product[] = [];
+    if (prismaSender !== MessageSender.CLIENT && productIds !== undefined) {
+      if (!Array.isArray(productIds) || productIds.some((id) => typeof id !== 'string')) {
+        return res.status(400).json({ error: 'Campo "productIds" deve ser uma lista de IDs.' });
+      }
+
+      const requested = [
+        ...new Set(
+          (productIds as string[]).map((id) => id.trim()).filter((id) => id.length > 0),
+        ),
+      ];
+      if (requested.length > MAX_PROPOSAL_PHOTOS) {
+        return res.status(400).json({
+          error: `Uma proposta pode ter no máximo ${MAX_PROPOSAL_PHOTOS} fotos de produtos.`,
+        });
+      }
+
+      if (requested.length > 0) {
+        const found = await prisma.product.findMany({
+          where: { id: { in: requested }, storeId: store.id },
+        });
+        const byId = new Map(found.map((product) => [product.id, product]));
+        if (requested.some((id) => !byId.has(id))) {
+          return res.status(400).json({ error: 'Produto não encontrado no catálogo desta loja.' });
+        }
+        // Produto sem foto continua na proposta (só texto), sem erro.
+        proposalProducts = requested
+          .map((id) => byId.get(id))
+          .filter((product): product is Product => Boolean(product))
+          .filter((product) => getProductMedia(product) !== null);
+      }
+    }
+
+    const conversation = await ensureConversationForLead(store.id, leadId);
 
     const [lead, instance] = await Promise.all([
       prisma.lead.findFirst({ where: { id: leadId, storeId: store.id }, select: { phoneE164: true } }),
@@ -207,13 +251,36 @@ conversationsRouter.post('/:leadId/messages', async (req, res) => {
       delivery = { attempted: false, status: 'SKIPPED', reason: 'no-phone' };
     }
 
+    // Fotos da proposta, na ordem escolhida, depois do texto. Cada uma é independente: o que
+    // falhar fica FAILED com `error`, mas as seguintes e o texto continuam válidos.
+    const photoBatch = await sendProductPhotoBatch({
+      storeId: store.id,
+      conversationId: conversation.id,
+      leadId,
+      phoneE164: lead?.phoneE164 ?? null,
+      instance,
+      products: proposalProducts,
+      sender: prismaSender,
+      source:
+        prismaSender === MessageSender.AI
+          ? 'Chat do lead (IA) · foto do produto'
+          : 'Chat do lead · foto do produto',
+      maxPhotos: MAX_PROPOSAL_PHOTOS,
+      // Se o texto já confirmou a conexão ao vivo, não repetimos a checagem em cada foto.
+      verifiedConnection: delivery?.attempted === true,
+    });
+    const mediaMessages = photoBatch.messages.map(formatMessage);
+    const mediaDeliveries = photoBatch.deliveries;
+
     const stored = await prisma.message.findUnique({ where: { id: created.id } });
 
     res.status(201).json({
       message: formatMessage(stored ?? created),
+      mediaMessages,
       aiPaused,
       sender: toClientSender((stored ?? created).sender),
       ...(delivery ? { delivery } : {}),
+      ...(mediaDeliveries.length > 0 ? { mediaDeliveries } : {}),
     });
   } catch (error: any) {
     if (error?.statusCode === 404) {
@@ -338,16 +405,41 @@ conversationsRouter.post('/:leadId/ai-reply', async (req, res) => {
       delivery = { attempted: false, status: 'SKIPPED', reason: 'no-phone' };
     }
 
+    // Fase 2: se a resposta está passando orçamento (produto + R$), anexa a foto do SKU citado.
+    // Determinístico e limitado a 3; menção sem preço não envia foto.
+    const quotedProducts = await findQuotedProductsForPhotos(
+      store.id,
+      result.response,
+      MAX_PROPOSAL_PHOTOS,
+    );
+    const photoBatch =
+      quotedProducts.length > 0
+        ? await sendProductPhotoBatch({
+            storeId: store.id,
+            conversationId: conversation.id,
+            leadId,
+            phoneE164: lead?.phoneE164 ?? null,
+            instance,
+            products: quotedProducts,
+            sender: MessageSender.AI,
+            source: 'Resposta da IA no chat · cotação',
+            maxPhotos: MAX_PROPOSAL_PHOTOS,
+            verifiedConnection: delivery?.attempted === true,
+          })
+        : { messages: [], deliveries: [] };
+
     const stored = await prisma.message.findUnique({ where: { id: created.id } });
 
     res.status(201).json({
       response: result.response,
       persisted: true,
       message: formatMessage(stored ?? created),
+      mediaMessages: photoBatch.messages.map(formatMessage),
       model: result.model,
       tokensUsed: result.tokensUsed,
       latencyMs: result.latencyMs,
       ...(delivery ? { delivery } : {}),
+      ...(photoBatch.deliveries.length > 0 ? { mediaDeliveries: photoBatch.deliveries } : {}),
     });
   } catch (error: any) {
     if (error instanceof MissingApiKeyError) {

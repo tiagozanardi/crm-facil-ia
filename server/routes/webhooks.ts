@@ -49,6 +49,8 @@ import {
   maybeAutoReplyToTestNumber,
   tryAdoptOutboundEcho,
 } from '../services/whatsappFlow.js';
+import { findQuotedProductsForPhotos } from '../services/quotePhotos.js';
+import { sendProductPhotoBatch } from '../services/productPhotoBatch.js';
 
 export const webhooksRouter = Router();
 
@@ -410,6 +412,8 @@ interface EventOutcome {
   testModeBlocked: number;
   /** Respostas automáticas do Modo Teste efetivamente enviadas. */
   autoReplies: number;
+  /** Fotos de produtos anexadas às respostas automáticas (Fase 2). */
+  photosSent: number;
   /** Motivos de respostas automáticas que não saíram (para o `DevLog` e a resposta JSON). */
   autoReplySkips: string[];
   /** Diagnóstico de payload (nomes de campos, nunca conteúdo) para o próximo ajuste. */
@@ -425,6 +429,7 @@ function emptyOutcome(): EventOutcome {
     echoes: 0,
     testModeBlocked: 0,
     autoReplies: 0,
+    photosSent: 0,
     autoReplySkips: [],
     diagnostics: [],
   };
@@ -775,6 +780,46 @@ async function handleMessagesUpsert(
             userMessage: text,
           });
           if (reply.sent) outcome.autoReplies += 1;
+
+          // Fase 2: cotação da IA (produto + preço) leva no máximo 1 foto no auto-reply,
+          // para caber nos 60 s da Vercel (IA + texto + foto).
+          if (reply.sent && reply.responseText && result.leadId && result.conversationId) {
+            try {
+              const quoted = await findQuotedProductsForPhotos(
+                instance.storeId,
+                reply.responseText,
+                1,
+              );
+              if (quoted.length > 0) {
+                const photos = await sendProductPhotoBatch({
+                  storeId: instance.storeId,
+                  conversationId: result.conversationId,
+                  leadId: result.leadId,
+                  phoneE164: jid.e164,
+                  instance,
+                  products: quoted,
+                  sender: MessageSender.AI,
+                  source: 'Resposta automática (modo teste) · foto da cotação',
+                  maxPhotos: 1,
+                  verifiedConnection: true,
+                });
+                outcome.photosSent += photos.messages.length;
+              }
+            } catch (error) {
+              // Foto é complemento: falha aqui não invalida o texto já enviado.
+              outcome.autoReplySkips.push('photo-error');
+              await logWebhook({
+                storeId: instance.storeId,
+                level: 'ERROR',
+                message: `Modo teste · falha ao anexar foto da cotação: ${
+                  error instanceof Error ? error.message : String(error)
+                }`,
+                latencyMs: 0,
+                metadata: { leadId: result.leadId, origin: 'test-mode-photo' },
+              });
+            }
+          }
+
           if (reply.skippedReason) outcome.autoReplySkips.push(reply.skippedReason);
         } catch (error) {
           // A mensagem já está registrada: falha de auto-resposta não derruba o webhook.
@@ -977,6 +1022,7 @@ function summarize(event: string, outcome: EventOutcome): string {
   if (outcome.interventions > 0) parts.push(`${outcome.interventions} intervenção(ões) humana(s)`);
   if (outcome.echoes > 0) parts.push(`${outcome.echoes} eco(s) do CRM`);
   if (outcome.autoReplies > 0) parts.push(`${outcome.autoReplies} resposta(s) automática(s)`);
+  if (outcome.photosSent > 0) parts.push(`${outcome.photosSent} foto(s) de produto`);
   if (outcome.testModeBlocked > 0) parts.push(`${outcome.testModeBlocked} bloqueado(s) pelo modo teste`);
   return `Webhook Evolution · ${event}: ${parts.join(', ')}.`;
 }
@@ -1132,6 +1178,7 @@ webhooksRouter.post('/evolution', async (req, res) => {
         ...(outcome.interventions > 0 ? { interventions: outcome.interventions } : {}),
         ...(outcome.echoes > 0 ? { echoes: outcome.echoes } : {}),
         ...(outcome.autoReplies > 0 ? { autoReplies: outcome.autoReplies } : {}),
+        ...(outcome.photosSent > 0 ? { photosSent: outcome.photosSent } : {}),
         ...(outcome.autoReplySkips.length > 0
           ? { autoReplySkips: [...new Set(outcome.autoReplySkips)].slice(0, 6) }
           : {}),
@@ -1150,6 +1197,7 @@ webhooksRouter.post('/evolution', async (req, res) => {
       ...(outcome.interventions > 0 ? { interventions: outcome.interventions } : {}),
       ...(outcome.echoes > 0 ? { echoes: outcome.echoes } : {}),
       ...(outcome.autoReplies > 0 ? { autoReplies: outcome.autoReplies } : {}),
+      ...(outcome.photosSent > 0 ? { photosSent: outcome.photosSent } : {}),
       ...(outcome.autoReplySkips.length > 0
         ? { autoReplySkips: [...new Set(outcome.autoReplySkips)] }
         : {}),

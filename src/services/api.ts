@@ -84,6 +84,9 @@ export interface AIReplyResult {
   response: string;
   persisted: boolean;
   message?: ChatMessage;
+  /** Fotos anexadas automaticamente quando a resposta passa um orçamento (Fase 2). */
+  mediaMessages?: ChatMessage[];
+  mediaDeliveries?: Array<{ productId: string } & OutboundDelivery>;
   model: string;
   tokensUsed: number;
   latencyMs: number;
@@ -103,9 +106,12 @@ export interface OutboundDelivery {
 
 export interface SendMessageResult {
   message: ChatMessage;
+  /** Fotos criadas e enviadas na mesma proposta (ordem preservada). */
+  mediaMessages?: ChatMessage[];
   aiPaused: boolean;
   sender: 'client' | 'ai' | 'agent';
   delivery?: OutboundDelivery;
+  mediaDeliveries?: Array<{ productId: string } & OutboundDelivery>;
 }
 
 /** Configuração do Modo Teste por loja (Onda 1.5). */
@@ -492,11 +498,16 @@ export const apiService = {
     leadId: string,
     text: string,
     sender: 'client' | 'ai' | 'agent',
+    productIds?: string[],
   ): Promise<SendMessageResult> {
     const res = await apiFetch(`${API_BASE}/conversations/${leadId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, sender }),
+      body: JSON.stringify({
+        text,
+        sender,
+        ...(productIds && productIds.length > 0 ? { productIds } : {}),
+      }),
     });
     if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
     return await res.json();
