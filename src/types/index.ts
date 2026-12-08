@@ -124,6 +124,31 @@ export interface LearningFeedbackResult {
 // ----------------------------------------------------------------
 // Importação de conversas (Fase 16 / fatia C)
 // ----------------------------------------------------------------
+export type LearningConflictSeverity = 'high' | 'medium' | 'low';
+export type LearningConflictSource =
+  | 'learning'
+  | 'knowledge'
+  | 'product'
+  | 'store'
+  | 'quick_reply'
+  | 'ai_config';
+
+export interface LearningConflictItem {
+  source: LearningConflictSource;
+  id: string;
+  title: string;
+  excerpt: string;
+}
+
+export interface LearningConflict {
+  id: string;
+  severity: LearningConflictSeverity;
+  topic: string;
+  explanation: string;
+  suggestion: string;
+  items: LearningConflictItem[];
+}
+
 export interface ImportFileInput {
   name: string;
   text: string;

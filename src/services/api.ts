@@ -8,6 +8,7 @@ import {
   AIConfig,
   AIKnowledgeItem,
   AILearning,
+  LearningConflict,
   LearningFeedbackResult,
   LearningKind,
   LearningSource,
@@ -674,6 +675,17 @@ export const apiService = {
   },
 
   /** Cria um aprendizado manual — entra ativo no prompt na hora. */
+  async getLearningConflicts(): Promise<LearningConflict[]> {
+    try {
+      const res = await apiFetch(`${API_BASE}/learnings/conflicts`);
+      if (!res.ok) return [];
+      const body = await res.json();
+      return Array.isArray(body?.conflicts) ? body.conflicts : [];
+    } catch {
+      return [];
+    }
+  },
+
   async createLearning(input: {
     kind: LearningKind;
     title: string;

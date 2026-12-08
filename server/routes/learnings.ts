@@ -17,6 +17,7 @@ import {
   toApiStatus,
   updateLearning,
 } from '../services/learning.js';
+import { detectLearningConflicts } from '../services/learningConflicts.js';
 import {
   applyLearningImport,
   createLearningImport,
@@ -127,6 +128,17 @@ learningsRouter.get('/', async (req, res) => {
     res.json(rows.map(formatLearning));
   } catch (error: any) {
     handleError(res, error, 'Falha ao listar os aprendizados da IA');
+  }
+});
+
+// GET /api/learnings/conflicts - conflitos da base para revisão na tela (ADMIN)
+learningsRouter.get('/conflicts', requireRole(Role.ADMIN), async (req, res) => {
+  try {
+    const store = getRequestStore(req);
+    const conflicts = await detectLearningConflicts(store.id);
+    res.json({ conflicts, checkedAt: new Date().toISOString() });
+  } catch (error: any) {
+    handleError(res, error, 'Falha ao verificar conflitos da base de conhecimento');
   }
 });
 

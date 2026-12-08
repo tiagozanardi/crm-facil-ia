@@ -32,8 +32,8 @@ import {
 } from '@prisma/client';
 import { prisma } from '../db.js';
 
-/** Orçamento de tokens do bloco "PLAYBOOK DA LOJA" no system prompt (≈800 tokens). */
-export const PLAYBOOK_TOKEN_BUDGET = 800;
+/** Orçamento de tokens do bloco "PLAYBOOK DA LOJA" no system prompt (padrão 3000). */
+export const PLAYBOOK_TOKEN_BUDGET = Number(process.env.PLAYBOOK_TOKEN_BUDGET || 3000) || 3000;
 /** Limite de itens ativos por tipo (o excedente deve ser arquivado pelo lojista). */
 export const MAX_ACTIVE_ITEMS_PER_KIND = 60;
 /** Teto de itens no bloco (mesmo que o orçamento permita mais). */
