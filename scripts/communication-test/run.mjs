@@ -368,10 +368,54 @@ async function waitForAiReplies(conversationId, since, minimum = 1, timeoutMs = 
   });
 }
 
+/**
+ * Espera as mensagens de mídia da feature de fotos. `minimum === 0` serve para
+ * dar tempo de a foto ERRADA aparecer e depois confirmar que não veio nenhuma.
+ */
+async function waitForMedia(conversationId, since, minimum, timeoutMs = 30_000) {
+  if (minimum === 0) {
+    await sleep(8_000);
+    return [];
+  }
+  const started = Date.now();
+  let media = [];
+  while (Date.now() - started < timeoutMs) {
+    media = await prisma.message.findMany({
+      where: {
+        conversationId,
+        createdAt: { gte: since },
+        OR: [{ mediaType: 'image' }, { mediaUrl: { not: null } }],
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (media.length >= minimum) break;
+    await sleep(1_000);
+  }
+  return prisma.message.findMany({
+    where: {
+      conversationId,
+      createdAt: { gte: since },
+      OR: [{ mediaType: 'image' }, { mediaUrl: { not: null } }],
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+}
+
 async function captureDevLogs(since) {
   return prisma.devLog.findMany({
     where: { storeId: STORE_ID, createdAt: { gte: since } },
     orderBy: { createdAt: 'asc' },
+    take: 80,
+    select: {
+      id: true,
+      createdAt: true,
+      level: true,
+      service: true,
+      message: true,
+      tokensIn: true,
+      tokensOut: true,
+      latencyMs: true,
+    },
   });
 }
 
@@ -387,6 +431,11 @@ function scenarioMarkdown(scenario, result) {
   lines.push(`- **Bloco:** ${scenario.block}`);
   lines.push(`- **Nível:** ${scenario.level}`);
   lines.push(`- **Objetivo:** ${scenario.expect}`);
+  if (result.photosExpected != null) {
+    lines.push(
+      `- **Fotos:** esperado ${result.photosExpected}${scenario.maxPhotos != null ? `..${scenario.maxPhotos}` : ''}, obtido ${result.photosSent} (${result.photosOk ? 'ok' : 'MISMATCH'})`,
+    );
+  }
   lines.push(`- **Início:** ${result.startedAt}`);
   lines.push(`- **Fim:** ${result.finishedAt}`);
   lines.push(`- **Status:** ${result.status}`);
@@ -435,6 +484,10 @@ async function runScenario(scenario) {
     conversationId: null,
     exchanges: [],
     messages: [],
+    mediaMessages: [],
+    photosExpected: null,
+    photosSent: null,
+    photosOk: null,
     devLogs: [],
     error: null,
   };
@@ -492,13 +545,42 @@ async function runScenario(scenario) {
 
     const lead = await getCurrentLead();
     if (lead?.conversation) {
+      if (scenario.expectPhotos != null) {
+        await waitForMedia(lead.conversation.id, startedAt, scenario.expectPhotos, 30_000);
+      }
       result.messages = await prisma.message.findMany({
         where: { conversationId: lead.conversation.id },
         orderBy: { createdAt: 'asc' },
       });
+      result.mediaMessages = result.messages
+        .filter((message) => message.mediaType === 'image' || message.mediaUrl)
+        .map((message) => ({
+          id: message.id,
+          mediaUrl: message.mediaUrl,
+          mediaType: message.mediaType,
+          caption: message.text,
+          status: message.status,
+          externalId: message.externalId,
+          error: message.error,
+          createdAt: message.createdAt,
+        }));
+      if (scenario.expectPhotos != null) {
+        result.photosExpected = scenario.expectPhotos;
+        result.photosSent = result.mediaMessages.length;
+        result.photosOk =
+          result.mediaMessages.length >= scenario.expectPhotos &&
+          (scenario.maxPhotos == null || result.mediaMessages.length <= scenario.maxPhotos);
+      }
     }
     result.devLogs = await captureDevLogs(startedAt);
-    if (result.status === 'running') result.status = 'ok';
+    if (result.photosExpected != null) {
+      log(
+        `  fotos: esperado ${result.photosExpected}${scenario.maxPhotos != null ? `..${scenario.maxPhotos}` : ''}, obtido ${result.photosSent}${result.photosOk ? '' : '  <-- MISMATCH'}`,
+      );
+    }
+    if (result.status === 'running') {
+      result.status = result.photosOk === false ? 'photo_mismatch' : 'ok';
+    }
   } catch (error) {
     result.status = 'error';
     result.error = error.message;
@@ -524,13 +606,14 @@ function buildReport(preflight, results) {
   lines.push('');
   lines.push('## Resumo');
   lines.push('');
-  lines.push('| # | Roteiro | Msgs | Respostas IA | Latência média | Status |');
-  lines.push('|---|---|---|---|---|---|');
+  lines.push('| # | Roteiro | Msgs | Respostas IA | Fotos | Latência média | Status |');
+  lines.push('|---|---|---|---|---|---|---|');
   for (const r of results) {
     const replies = r.exchanges.reduce((acc, e) => acc + (e.aiTexts?.length || 0), 0);
     const latencies = r.exchanges.map((e) => e.latencyMs).filter((n) => Number.isFinite(n));
     const avg = latencies.length ? `${(latencies.reduce((a, b) => a + b, 0) / latencies.length / 1000).toFixed(1)}s` : '—';
-    lines.push(`| ${r.id} | ${r.title} | ${r.exchanges.length} | ${replies} | ${avg} | ${r.status} |`);
+    const photos = r.photosExpected == null ? '—' : `${r.photosSent}/${r.photosExpected}`;
+    lines.push(`| ${r.id} | ${r.title} | ${r.exchanges.length} | ${replies} | ${photos} | ${avg} | ${r.status} |`);
   }
   lines.push('');
   lines.push('## Conversas');
@@ -690,4 +773,6 @@ main()
   })
   .finally(async () => {
     await prisma.$disconnect().catch(() => {});
+    // O WebSocket do CDP mantém o processo vivo; encerra depois de gravar o relatório.
+    process.exit(process.exitCode || 0);
   });
