@@ -49,6 +49,31 @@ export class MissingApiKeyError extends Error {
 }
 
 /**
+ * Guardrail de texto: a feature de fotos já pode enviar imagens, mas o modelo às vezes
+ * repete o comportamento antigo ("não consigo enviar fotos") e manda o cliente para um
+ * site que não existe. Corrigimos a saída antes de gravar/enviar.
+ */
+export function sanitizePhotoDenial(text: string): string {
+  if (!text) return text;
+
+  let output = text;
+
+  const denial =
+    /(desculpe[,\s]*)?(infelizmente[,\s]*)?(mas[,\s]*)?(não|nao)\s+(consigo|posso|tenho como)\s+(te\s+)?(enviar|mandar)\s+(a\s+)?(foto|imagem)[^.!?\n]*[.!?]?/gi;
+  output = output.replace(denial, 'Claro! Vou enviar a foto.');
+
+  const site =
+    /(mas\s+)?(você|voce)\s+pode\s+(visualizá-la|visualiza-la|ver|conferir)[^.!?\n]*(no|em)\s+(nosso|no)\s+site[^.!?\n]*[.!?]?/gi;
+  output = output.replace(site, 'Vou enviar a foto.');
+
+  const impossible =
+    /(não|nao)\s+(é|e)\s+possível\s+(enviar|mandar)\s+(a\s+)?(foto|imagem)[^.!?\n]*[.!?]?/gi;
+  output = output.replace(impossible, 'Claro! Vou enviar a foto.');
+
+  return output.replace(/\s{2,}/g, ' ').replace(/\s+([.!?])/g, '$1').trim();
+}
+
+/**
  * Memória do lead: atualiza o resumo rolante quando houver mensagens antigas suficientes
  * e devolve o bloco para o prompt. Falhas nunca derrubam a geração (o serviço é fail-open).
  */
@@ -175,7 +200,10 @@ export async function generateAIReply({
     });
 
     const latencyMs = Date.now() - startTime;
-    const responseText = completion.choices[0]?.message?.content?.trim() || '';
+    const rawResponseText = completion.choices[0]?.message?.content?.trim() || '';
+    // Guardrail determinístico: mesmo que o modelo escorregue, o cliente nunca
+    // recebe "não consigo enviar fotos" nem é mandado para um site inexistente.
+    const responseText = sanitizePhotoDenial(rawResponseText);
     const tokensIn = completion.usage?.prompt_tokens || 0;
     const tokensOut = completion.usage?.completion_tokens || 0;
 
