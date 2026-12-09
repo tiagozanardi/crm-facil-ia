@@ -79,7 +79,7 @@ Sintoma: a mensagem fica “Entregue” no celular, mas não aparece lead/DevLog
 
 - Classifique cada achado em **P0/P1/P2** e colete o `messageId` das respostas ruins.
 - Aplique `✏️ correctedText + rule` e um `👍` (UI do chat ou `apply-feedback.mjs`).
-- **Playbook = 3.000 tokens** (`PLAYBOOK_TOKEN_BUDGET`). 16 itens ≈ **1.489 tokens**; confira no DevLog `playbookItems`, `playbookTokensEstimate`, `playbookOmitted`, `learningsUsed`.
+- **Playbook = 3.000 tokens** (`PLAYBOOK_TOKEN_BUDGET`). Base atual: **17 itens ≈ 1.586 tokens** (16 + regra de cores); confira no DevLog `playbookItems`, `playbookTokensEstimate`, `playbookOmitted`, `learningsUsed`.
 - Regressão: `--only=B3,B4,B5,C3` (ou os roteiros corrigidos).
 - **Conflitos da base**: `GET /api/learnings/conflicts`; na tela **Aprendizados da IA**, use **“Resolver com explicação”** (exceção) e **Reabrir**. Resolução é auditoria, não entra no prompt.
 - **Fatos não são garantidos por prompt**: preço/estoque/cor/Pix/link precisam de dado estruturado/guardrail; a IA ainda pode inventar link/cupom.
@@ -90,6 +90,9 @@ Sintoma: a mensagem fica “Entregue” no celular, mas não aparece lead/DevLog
 node --env-file=.env scripts/communication-test/run.mjs --preflight-only
 node --env-file=.env scripts/communication-test/run.mjs --whatsapp-web --no-open-chat
 node --env-file=.env scripts/communication-test/run.mjs --whatsapp-web --no-open-chat --only=B5,C2,D3
+node --env-file=.env scripts/communication-test/run.mjs --whatsapp-web --no-open-chat --only=K1,K2,K3,K4,K5
+node --env-file=.env scripts/communication-test/run.mjs --whatsapp-web --no-open-chat --only=I1,I2,I3,I4,I5
+node --env-file=.env scripts/communication-test/run.mjs --whatsapp-web --no-open-chat --only=S1,S2,S3,S4
 node --env-file=.env scripts/communication-test/run.mjs --simulate
 node --env-file=.env scripts/communication-test/run.mjs --no-driver
 ```
@@ -112,5 +115,17 @@ node --env-file=.env scripts/communication-test/run.mjs --no-driver
 - `docs/features/21-testes-comunicacao-ia-resultados.md` — rodada simulada.
 - `docs/features/22-testes-comunicacao-ia-real.md` — rodada real (o que funcionou).
 - `docs/features/23-conflitos-e-orcamento-playbook.md` — conflitos/resoluções.
+
+## 10. O que a rodada real de 09/12/2026 ensinou
+
+- **Fotos**: o prompt precisa dizer que a IA **pode** enviar fotos; sem isso ela responde “não consigo enviar fotos” mesmo com a imagem sendo enviada. O backend só anexa no auto-reply quando a resposta tem **produto + R$**; se o cliente pedir foto, a IA deve incluir o preço. Nunca deixe a IA escrever markdown `![...](link_da_imagem)`.
+- **Fotos manuais**: `POST /api/conversations/:leadId/messages` com `productIds` (até 3) envia texto + 3 fotos; valida a proposta antes, envia texto primeiro e pausa a IA. Teste e depois resete `aiStatus=ACTIVE`/`pausedUntil=null`.
+- **Quick replies contaminam**: `/grupovip` tinha `https://chat.whatsapp.com/MalasSLZ-VIP` (fake), `/pagamento` tinha 10x + 7%, `/envio` frete grátis e `/garantia` generalizava. Revise **todas** antes de testar; uma resposta rápida com link falso vira “invenção” da IA.
+- **CTA**: `ctaStrategy=grupo_vip_whatsapp` no prompt antigo mandava convidar em **toda** resposta. Agora é condicional (só fechamento/promoção); se voltar a aparecer CTA em resposta técnica, o prompt/config regrediu.
+- **Catálogo duplicado**: formatar um SKU por linha (mesmo nome, cores diferentes) confundia estoque; agrupar por modelo e mostrar `Cores/estoque: Prata 2, Laranja 1...` corrigiu Holanda laranja e S1. Cores inexistentes (Holanda azul) precisam de regra explícita.
+- **Garantia**: só GrandBag PP tem 2 anos; Holanda/Bogotá/Canadá ABS não têm garantia na base. Um `/garantia` genérico faz a IA dizer “Holanda 2 anos”.
+- **Runner**: use `expectPhotos`/`maxPhotos` para conferir mídia; `waitForMedia` e `mediaMessages` já estão no `run.mjs`. O processo é encerrado com `process.exit` e o DevLog é limitado para não travar.
+- **Novos roteiros**: `K1–K5` (base), `I1–I5` (imagens), `S1–S4` (estresse), além de `A5/B5/K4` de regressão.
+- **Ainda em aberto**: decidir 10x × Pix/cartão (a IA diz 10x; a base diz Pix/cartão), frete grátis × taxa Maiobão, link VIP real × consultora, dedupe de fotos repetidas e guardrail determinístico de estoque.
 
 **Regra de ouro:** primeiro faça o pré-voo e confirme a instância; depois escolha o driver. Se o pareamento do `5640` falhar uma vez, vá direto para o WhatsApp Web. Não misture Uazapi, fixtures e conversa real no mesmo teste.
