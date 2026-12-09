@@ -118,7 +118,7 @@ node --env-file=.env scripts/communication-test/run.mjs --no-driver
 
 ## 10. O que a rodada real de 09/12/2026 ensinou
 
-- **Fotos**: o prompt precisa dizer que a IA **pode** enviar fotos; sem isso ela responde “não consigo enviar fotos” mesmo com a imagem sendo enviada. O backend só anexa no auto-reply quando a resposta tem **produto + R$**; se o cliente pedir foto, a IA deve incluir o preço. Nunca deixe a IA escrever markdown `![...](link_da_imagem)`.
+- **Fotos**: o prompt precisa dizer que a IA **pode** enviar fotos; sem isso ela responde “não consigo enviar fotos” mesmo com a imagem sendo enviada. O backend só anexa no auto-reply quando a resposta tem **produto + R$**; se o cliente pedir foto, a IA deve incluir o preço. Nunca deixe a IA escrever markdown `![...](link_da_imagem)`. O `sanitizePhotoDenial()` em `server/services/ai.ts` reescreve negações/site em todas as gerações; se ainda houver negação **nova**, confira se é histórico antigo do WhatsApp ou o bot Uazapi do `5640`.
 - **Fotos manuais**: `POST /api/conversations/:leadId/messages` com `productIds` (até 3) envia texto + 3 fotos; valida a proposta antes, envia texto primeiro e pausa a IA. Teste e depois resete `aiStatus=ACTIVE`/`pausedUntil=null`.
 - **Quick replies contaminam**: `/grupovip` tinha `https://chat.whatsapp.com/MalasSLZ-VIP` (fake), `/pagamento` tinha 10x + 7%, `/envio` frete grátis e `/garantia` generalizava. Revise **todas** antes de testar; uma resposta rápida com link falso vira “invenção” da IA.
 - **CTA**: `ctaStrategy=grupo_vip_whatsapp` no prompt antigo mandava convidar em **toda** resposta. Agora é condicional (só fechamento/promoção); se voltar a aparecer CTA em resposta técnica, o prompt/config regrediu.

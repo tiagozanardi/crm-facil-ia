@@ -84,3 +84,18 @@ node --env-file=.env scripts/communication-test/run.mjs --whatsapp-web --no-open
 ```
 
 O runner grava `report.md` + `scenario-*.json` em `tmp/testes-comunicacao/<timestamp>/`. Para o chat manual de 3 fotos, use `POST /api/conversations/:leadId/messages` com `productIds`; depois resete `aiStatus=ACTIVE` e `pausedUntil=null`.
+
+## 8. Correção do “não consigo enviar fotos” (09/12, 22:47)
+
+**Diagnóstico:** as 12 mensagens com “não consigo/não posso enviar fotos” no CRM são **todas anteriores a 01:20** (a última é 01:17:42). O prompt que autoriza fotos entrou no deploy `e1d2157` por volta de 01:21. Depois disso, os testes I1 (01:29), B5 (01:31), A5 (01:39) e uma mensagem ao vivo (01:44) respondem “Claro! Estou enviando a foto…” e anexam a imagem. Não há nenhuma negação nova no banco depois de 01:20 — o que aparece no WhatsApp é **histórico antigo** (o WhatsApp não reescreve mensagens já enviadas).
+
+**Reforço determinístico:** além do prompt, `server/services/ai.ts` agora tem `sanitizePhotoDenial()`, que:
+- troca “não consigo/não posso/não tenho como/não é possível enviar foto(s)” por “Claro! Vou enviar a foto.”;
+- remove “você pode visualizá-la no nosso site” e variantes (a loja não tem site);
+- é aplicado em **todas** as gerações (`ai.ts`), inclusive Playground e “Responder com IA”.
+
+Commits: `a185756` (sanitizer). Teste unitário: 4/4 amostras sem negação/site; teste ao vivo: 01:44 “Claro! Estou enviando a foto da GrandBag preta” + foto.
+
+**Se ainda aparecer uma negação nova:** confira se a mensagem é do número da loja `554898205773` ou do serviço `554896535640` (Uazapi). O CRM controla o 5773; o 5640 tem um bot externo (Uazapi) que não é corrigido por este deploy. Nesse caso, envie um print com o número/horário para identificarmos o bot.
+
+**Observação do teste de 01:47:** a IA disse que a Holanda laranja não estava disponível (há 1 unidade). O catálogo agrupado + regra de cores melhorou A5/S1, mas **estoque/cor ainda não é determinístico**; o guardrail de estoque segue pendente (item 5 acima).
