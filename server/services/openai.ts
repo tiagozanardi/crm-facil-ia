@@ -97,16 +97,32 @@ export function buildSystemPrompt(
     consultor_humano: 'Ao final, ofereça conectar o cliente com uma consultora humana para fechar com atenção personalizada.',
   };
 
-  // 5. Catálogo formatado
+  // 5. Catálogo formatado — agrupa o mesmo modelo por cor para não confundir estoque.
   const catalogText = products.length > 0
-    ? products.map((p) => {
-        const pixInfo = p.pixPrice ? ` | Pix: R$${Number(p.pixPrice).toFixed(2)}` : '';
-        const stockInfo = p.stock > 0 ? `${p.stock} em estoque` : '⚠️ SEM ESTOQUE';
-        const colorsInfo = p.colors.length > 0 ? ` | Cores: ${p.colors.join(', ')}` : '';
-        const dimInfo = p.dimensions ? ` | Medidas: ${p.dimensions}` : '';
-        const desc = p.description ? ` | ${p.description}` : '';
-        return `• ${p.name}: R$${Number(p.price).toFixed(2)}${pixInfo} | ${stockInfo}${colorsInfo}${dimInfo}${desc}`;
-      }).join('\n')
+    ? (() => {
+        const groups = new Map<string, typeof products>();
+        for (const product of products) {
+          const key = product.name.trim();
+          const list = groups.get(key) ?? [];
+          list.push(product);
+          groups.set(key, list);
+        }
+        return [...groups.values()].map((group) => {
+          const base = group[0];
+          const pixInfo = base.pixPrice ? ` | Pix: R$${Number(base.pixPrice).toFixed(2)}` : '';
+          const dimInfo = base.dimensions ? ` | Medidas: ${base.dimensions}` : '';
+          const desc = base.description ? ` | ${base.description}` : '';
+          if (group.length > 1) {
+            const colors = group
+              .map((product) => `${product.colors.join('/') || 'única'} ${product.stock}`)
+              .join(', ');
+            return `• ${base.name}: R$${Number(base.price).toFixed(2)}${pixInfo} | Cores/estoque: ${colors}${dimInfo}${desc}`;
+          }
+          const stockInfo = base.stock > 0 ? `${base.stock} em estoque` : '⚠️ SEM ESTOQUE';
+          const colorsInfo = base.colors.length > 0 ? ` | Cores: ${base.colors.join(', ')}` : '';
+          return `• ${base.name}: R$${Number(base.price).toFixed(2)}${pixInfo} | ${stockInfo}${colorsInfo}${dimInfo}${desc}`;
+        }).join('\n');
+      })()
     : 'Catálogo não disponível no momento.';
 
   // 6. Respostas rápidas
