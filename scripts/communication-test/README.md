@@ -72,4 +72,4 @@ node --env-file=.env scripts/communication-test/prune-playbook.mjs
 - Handoff: a IA diz que transfere, mas o CRM não pausa sozinho.
 - WhatsApp Business pode recusar QR/pairing da Evolution; use WhatsApp Web real ou `--simulate`.
 
-Mais detalhes: [`skills/comunicacao-testes/SKILL.md`](../../skills/comunicacao-testes/SKILL.md) e [`docs/features/21-testes-comunicacao-ia-resultados.md`](../../docs/features/21-testes-comunicacao-ia-resultados.md).
+Mais detalhes: [`.dsh/skills/comunicacao-testes/SKILL.md`](../../.dsh/skills/comunicacao-testes/SKILL.md) e [`docs/features/21-testes-comunicacao-ia-resultados.md`](../../docs/features/21-testes-comunicacao-ia-resultados.md).

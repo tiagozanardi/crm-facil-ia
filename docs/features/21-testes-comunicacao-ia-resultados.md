@@ -166,7 +166,7 @@ node --env-file=.env scripts/communication-test/run.mjs --no-driver
 ## 8. Próximos passos
 
 1. Validar a tela **Aprendizados da IA** (lista, origem, `useCount`, arquivar, selo “Aprendida”) em produção.
-2. Empacotar o processo como **skill** (`skills/comunicacao-testes/SKILL.md`) e ajustar o runner para gerar o gabarito a partir do catálogo vivo.
+2. Empacotar o processo como **skill** (`.dsh/skills/comunicacao-testes/SKILL.md`) e ajustar o runner para gerar o gabarito a partir do catálogo vivo.
 3. Revisar os 11 aprendizados: manter os úteis, arquivar os que não devem valer para clientes reais.
 4. Corrigir os gaps de produto: pausa no handoff, Pix/link determinísticos, injeção do `vipGroupLink`, política de troca.
 5. Limpar/arquivar os leads de teste (`TESTE-COMUNICACAO`) e decidir o estado final do Modo Teste.
