@@ -47,8 +47,10 @@ import { ensureConversationForLead, pauseAIForLead } from '../services/leadState
 import { getTestModeConfig, isTestModeNumber } from '../services/testMode.js';
 import {
   maybeAutoReplyToTestNumber,
+  deliverOutboundMessage,
   tryAdoptOutboundEcho,
 } from '../services/whatsappFlow.js';
+import { clearLeadMemory } from '../services/leadMemory.js';
 import { findQuotedProductsForPhotos } from '../services/quotePhotos.js';
 import { sendProductPhotoBatch } from '../services/productPhotoBatch.js';
 
@@ -653,6 +655,103 @@ async function recordAgentMessage(input: ClientMessageInput): Promise<AgentMessa
   return { status: 'recorded' };
 }
 
+const CLEAR_TEST_COMMAND = /^#\s*limpar$/i;
+
+function isClearTestCommand(text: string): boolean {
+  return CLEAR_TEST_COMMAND.test(String(text ?? '').trim());
+}
+
+/**
+ * Comando de teste `#limpar`: limpa a memória do lead (resumo/fatos), arquiva o lead atual e
+ * responde ao testador. A próxima mensagem do mesmo número cria um lead/conversa novos, então a
+ * IA começa do zero — sem histórico recente nem memória antiga. Só roda no Modo Teste.
+ */
+async function handleTestClearCommand(input: {
+  instance: WhatsAppInstance;
+  leadId: string;
+  conversationId: string;
+  phoneE164: string;
+}): Promise<void> {
+  const lead = await prisma.lead.findUnique({
+    where: { id: input.leadId },
+    select: { id: true, name: true, tags: true },
+  });
+  if (!lead) return;
+
+  await clearLeadMemory(lead.id);
+
+  const confirmation =
+    '🧹 Memória limpa. A próxima mensagem começa uma conversa nova, do zero.';
+  const confirmationMessage = await prisma.message.create({
+    data: {
+      conversationId: input.conversationId,
+      sender: MessageSender.AI,
+      text: confirmation,
+      read: true,
+      delivered: false,
+      status: MessageStatus.PENDING,
+    },
+  });
+
+  const delivery = await deliverOutboundMessage({
+    storeId: input.instance.storeId,
+    instance: input.instance,
+    messageId: confirmationMessage.id,
+    phoneE164: input.phoneE164,
+    text: confirmation,
+    source: 'Comando #limpar (modo teste)',
+  });
+
+  await prisma.conversation
+    .update({
+      where: { id: input.conversationId },
+      data: { lastMessage: confirmation, lastMessageAt: new Date() },
+    })
+    .catch(() => {});
+
+  // Troca o telefone do lead atual por um sintético: a próxima mensagem do 5640 cria
+  // um lead novo (sem histórico e sem LeadMemory). O histórico antigo fica preservado.
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  const archivedPhone = `55${Date.now().toString().slice(-11)}`;
+  await prisma.lead
+    .update({
+      where: { id: lead.id },
+      data: {
+        name: `${lead.name} [limpo ${stamp}]`,
+        phone: '(00) 00000-0000',
+        phoneE164: archivedPhone,
+        aiStatus: AIStatus.DISABLED,
+        pausedUntil: null,
+        unreadCount: 0,
+        tags: Array.from(new Set([...(lead.tags ?? []), 'TESTE-COMUNICACAO', 'ARQUIVO'])),
+      },
+    })
+    .catch((error) => {
+      logWebhook({
+        storeId: input.instance.storeId,
+        level: 'ERROR',
+        message: `Comando #limpar: falha ao arquivar o lead ${lead.id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        latencyMs: 0,
+        metadata: { leadId: lead.id, command: 'clear' },
+      });
+    });
+
+  await logWebhook({
+    storeId: input.instance.storeId,
+    level: 'INFO',
+    message: `Comando #limpar: memória limpa e lead ${lead.id} arquivado (next message = novo lead).`,
+    latencyMs: 0,
+    metadata: {
+      leadId: lead.id,
+      conversationId: input.conversationId,
+      command: 'clear',
+      confirmationStatus: delivery.status,
+    },
+  });
+}
+
 async function handleMessagesUpsert(
   instance: WhatsAppInstance,
   data: unknown,
@@ -767,6 +866,24 @@ async function handleMessagesUpsert(
         continue;
       }
       outcome.processed += 1;
+
+      // Comando de teste: limpa a memória do lead e arquiva o lead atual. A próxima
+      // mensagem do mesmo número cria um lead novo (histórico e LeadMemory vazios).
+      if (
+        testMode.enabled &&
+        isTestModeNumber(testMode, jid.e164) &&
+        isClearTestCommand(text) &&
+        result.leadId &&
+        result.conversationId
+      ) {
+        await handleTestClearCommand({
+          instance,
+          leadId: result.leadId,
+          conversationId: result.conversationId,
+          phoneE164: jid.e164,
+        });
+        continue;
+      }
 
       // Modo Teste: respondemos automaticamente, mas **somente** porque o contato está na lista.
       if (testMode.enabled && result.leadId && result.conversationId && result.messageId) {

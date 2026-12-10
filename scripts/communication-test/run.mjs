@@ -734,9 +734,26 @@ async function main() {
           'Abra manualmente a conversa com a loja (554898205773) na janela do WhatsApp Web e deixe-a aberta.',
         );
       }
-      log(`Chat atual: ${String(chat.header).split('\n')[0]}`);
-      if (/eu pessoal/i.test(chat.header) || /eu pessoal/i.test(chat.aria || '')) {
-        log('Aviso: o contato está salvo como "Eu Pessoal". Confirme que é o 554898205773 antes de continuar.');
+      const header = String(chat.header).split('\n')[0];
+      log(`Chat atual: ${header}`);
+
+      // Trava de segurança: nunca enviar se o chat ativo não for o da loja. O nome do
+      // contato pode variar; aceitamos "Eu Pessoal" ou o telefone da loja.
+      const expectedChat = (process.env.EXPECTED_STORE_CHAT || 'Eu Pessoal').toLowerCase();
+      const headerLower = String(chat.header).toLowerCase();
+      const looksLikeStore =
+        headerLower.includes(expectedChat) ||
+        headerLower.includes('554898205773') ||
+        headerLower.includes('9820-5773') ||
+        headerLower.includes('98205773');
+      if (!looksLikeStore) {
+        throw new Error(
+          `Chat atual "${header}" não é o da loja (${expectedChat} / 554898205773). ` +
+            'Abra a conversa correta no WhatsApp Web antes de rodar; nenhuma mensagem foi enviada.',
+        );
+      }
+      if (/eu pessoal/i.test(chat.header)) {
+        log('Contato salvo como "Eu Pessoal"; confirme no perfil que é o 554898205773.');
       }
     } else {
       await wa.openChat(STORE_PHONE);
