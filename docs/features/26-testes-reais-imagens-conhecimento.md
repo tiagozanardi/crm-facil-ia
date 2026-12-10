@@ -99,3 +99,25 @@ Commits: `a185756` (sanitizer). Teste unitário: 4/4 amostras sem negação/site
 **Se ainda aparecer uma negação nova:** confira se a mensagem é do número da loja `554898205773` ou do serviço `554896535640` (Uazapi). O CRM controla o 5773; o 5640 tem um bot externo (Uazapi) que não é corrigido por este deploy. Nesse caso, envie um print com o número/horário para identificarmos o bot.
 
 **Observação do teste de 01:47:** a IA disse que a Holanda laranja não estava disponível (há 1 unidade). O catálogo agrupado + regra de cores melhorou A5/S1, mas **estoque/cor ainda não é determinístico**; o guardrail de estoque segue pendente (item 5 acima).
+
+## 9. Comando `#limpar` e travas de segurança (10/12/2026)
+
+**Comando:** `#limpar`, enviado pelo testador **do número 5640 para a loja 5773**, só no **Modo Teste**.
+
+O que ele faz:
+1. limpa o `LeadMemory` (resumo + fatos);
+2. arquiva o lead atual (nome `[limpo ...]`, telefone sintético, `aiStatus=DISABLED`);
+3. envia a confirmação “🧹 Memória limpa. A próxima mensagem começa uma conversa nova, do zero.”;
+4. **não** chama a IA para o `#limpar`;
+5. a próxima mensagem do 5640 cria um **lead novo**, com histórico e memória vazios.
+
+Teste real: o lead antigo virou `Tiago Zanardi [limpo 2026-12-10 22:59]` / telefone `5596943580518` / `DISABLED`; a confirmação foi `DELIVERED`; o follow-up “oi, teste depois do limpar” criou um lead novo `554896535640` e a IA respondeu normalmente, sem memória anterior.
+
+**Travas contra envio no chat errado:**
+
+- `scripts/communication-test/whatsapp-web.mjs`: `assertAllowedChat()` lê `last-wid-md` (precisa ser 5640) e o telefone do contato ativo no painel “Dados do contato” (precisa ser 5773) **antes de cada envio**. Se não bater, lança erro e não digita nada. Também foi chamado no `openChat()`.
+- `run.mjs`: além do guard do driver, aborta se o header do chat não for “Eu Pessoal”/5773.
+- `server/services/whatsappFlow.ts`: com Modo Teste ligado, `deliverOutboundMessage` e `deliverOutboundMedia` bloqueiam **qualquer** destinatário fora da allowlist (`test-mode-blocked`), inclusive chat manual/API.
+- Teste da trava no chat errado: `assertAllowedChat()` retornou **BLOCKED: chat ativo é 554898586749, não a loja 554898205773** (Guilherme Freitas), sem enviar nada. No chat correto: `ALLOWED { account: '554896535640', chat: '554898205773' }`.
+
+**Incidente:** antes da trava, duas mensagens (`#limpar` e “oi, teste depois do limpar”) foram enviadas ao chat do Guilherme Freitas porque o WhatsApp Web trocou de conversa. No print elas aparecem como “Mensagem apagada”; a trava acima impede que isso se repita.
