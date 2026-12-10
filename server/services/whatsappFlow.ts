@@ -35,6 +35,7 @@ import {
   sendText,
 } from './evolution.js';
 import { resumeAIForLead } from './leadState.js';
+import { getTestModeConfig, isTestModeNumber } from './testMode.js';
 
 /** Limite de texto aceito pelo WhatsApp (o modelo já responde muito abaixo disso). */
 const MAX_MESSAGE_TEXT = 4_000;
@@ -214,6 +215,21 @@ export interface DeliverMessageInput {
  * Envia um texto já gravado no banco. Nunca lança: o chamador decide o que fazer com o FAILED.
  * Com `EVOLUTION_ENABLED` desligada mantém o comportamento de demo (nada sai, nada falha).
  */
+/**
+ * Trava global do Modo Teste: enquanto ele estiver ligado, o CRM só pode enviar para
+ * os números da allowlist (hoje, 554896535640). Isso protege contatos reais mesmo que
+ * alguém use o chat/API manualmente durante os testes.
+ */
+async function testModeBlockReason(storeId: string, phoneE164: string): Promise<string | null> {
+  try {
+    const testMode = await getTestModeConfig(storeId);
+    if (!testMode.enabled) return null;
+    return isTestModeNumber(testMode, phoneE164) ? null : 'test-mode-blocked';
+  } catch {
+    return 'test-mode-check-failed';
+  }
+}
+
 export async function deliverOutboundMessage(
   input: DeliverMessageInput,
 ): Promise<OutboundDelivery> {
@@ -223,6 +239,16 @@ export async function deliverOutboundMessage(
 
   if (!input.phoneE164) {
     return { attempted: false, status: 'SKIPPED', reason: 'no-phone' };
+  }
+
+  const blocked = await testModeBlockReason(input.storeId, input.phoneE164);
+  if (blocked) {
+    await logFlow(input.storeId, 'WARN', 'Envio bloqueado pelo Modo Teste: destinatário fora da allowlist.', {
+      reason: blocked,
+      phone: maskPhone(input.phoneE164),
+      source: input.source,
+    });
+    return { attempted: false, status: 'SKIPPED', reason: blocked };
   }
 
   const text = (input.text ?? '').trim().slice(0, MAX_MESSAGE_TEXT);
@@ -291,6 +317,16 @@ export async function deliverOutboundMedia(
 
   if (!(input.media ?? '').trim()) {
     return { attempted: false, status: 'SKIPPED', reason: 'empty-media' };
+  }
+
+  const blocked = await testModeBlockReason(input.storeId, input.phoneE164);
+  if (blocked) {
+    await logFlow(input.storeId, 'WARN', 'Envio de mídia bloqueado pelo Modo Teste: destinatário fora da allowlist.', {
+      reason: blocked,
+      phone: maskPhone(input.phoneE164),
+      source: input.source,
+    });
+    return { attempted: false, status: 'SKIPPED', reason: blocked };
   }
 
   const instance = input.instance;

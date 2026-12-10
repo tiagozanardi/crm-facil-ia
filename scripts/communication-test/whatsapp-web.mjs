@@ -6,6 +6,8 @@
  * as mensagens como se fossem digitadas no WhatsApp Web.
  */
 const CDP_BASE = process.env.CDP_BASE || 'http://127.0.0.1:9448';
+const EXPECTED_ACCOUNT_PHONE = (process.env.EXPECTED_ACCOUNT_PHONE || '554896535640').replace(/\D/g, '');
+const EXPECTED_CHAT_PHONE = (process.env.EXPECTED_CHAT_PHONE || '554898205773').replace(/\D/g, '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function createWhatsAppWeb() {
@@ -90,9 +92,11 @@ export async function createWhatsAppWeb() {
       `Boolean([...document.querySelectorAll('div')].find((d) => /invalid|inválido|não é válido/i.test(d.innerText || '')))`,
     );
     if (invalid) throw new Error(`WhatsApp Web não abriu o chat de ${phone}`);
+    await assertAllowedChat();
   }
 
   async function sendMessage(text) {
+    await assertAllowedChat();
     const inserted = await evaluate(`(() => {
       const box = document.querySelector('footer div[contenteditable="true"]');
       if (!box) return { ok: false, reason: 'sem caixa de mensagem' };
@@ -147,11 +151,81 @@ export async function createWhatsAppWeb() {
     })()`);
   }
 
+  /**
+   * Lê o telefone do contato ativo pelo painel "Dados do contato". Fail-closed:
+   * se não conseguir ler, lança erro e nenhuma mensagem é enviada.
+   */
+  async function currentChatPhone() {
+    const opened = await evaluate(`(() => {
+      const button = document.querySelector('[data-testid="conversation-info-header-button"]');
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    if (!opened) throw new Error('Não achei o botão de informações do contato; envio bloqueado.');
+
+    await sleep(700);
+    let raw = null;
+    try {
+      raw = await evaluate(`(() => {
+        const text = document.body.innerText || '';
+        const match = text.match(/\\+55\\s*\\d{2}\\s*\\d{4,5}-?\\d{4}/);
+        return match ? match[0] : null;
+      })()`);
+    } finally {
+      // Fecha o painel: tenta o mesmo botão e, se necessário, Escape.
+      await evaluate(`(() => {
+        const button = document.querySelector('[data-testid="conversation-info-header-button"]');
+        if (button) button.click();
+        return true;
+      })()`).catch(() => {});
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key: 'Escape',
+        code: 'Escape',
+        windowsVirtualKeyCode: 27,
+        nativeVirtualKeyCode: 27,
+      }).catch(() => {});
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'Escape',
+        code: 'Escape',
+        windowsVirtualKeyCode: 27,
+        nativeVirtualKeyCode: 27,
+      }).catch(() => {});
+      await sleep(250);
+    }
+
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (!digits) throw new Error('Não consegui ler o telefone do contato ativo; envio bloqueado.');
+    return digits;
+  }
+
+  /**
+   * Trava de segurança: a conta logada precisa ser o número de teste (5640) e o chat ativo
+   * precisa ser o da loja (5773). Qualquer outra conversa bloqueia o envio.
+   */
+  async function assertAllowedChat() {
+    const lastWid = String(await evaluate(`localStorage.getItem('last-wid-md') || ''`));
+    if (!lastWid.includes(EXPECTED_ACCOUNT_PHONE)) {
+      throw new Error(
+        `Conta do WhatsApp Web não é a de teste (${EXPECTED_ACCOUNT_PHONE}); envio bloqueado. last-wid=${lastWid}`,
+      );
+    }
+    const phone = await currentChatPhone();
+    if (!phone.includes(EXPECTED_CHAT_PHONE)) {
+      throw new Error(
+        `Chat ativo é ${phone}, não a loja ${EXPECTED_CHAT_PHONE}; envio bloqueado. Abra a conversa correta.`,
+      );
+    }
+    return { account: EXPECTED_ACCOUNT_PHONE, chat: phone };
+  }
+
   async function screenshot(filePath) {
     const shot = await send('Page.captureScreenshot', { format: 'png' });
     const fs = await import('node:fs');
     fs.writeFileSync(filePath, Buffer.from(shot.data, 'base64'));
   }
 
-  return { send, evaluate, waitFor, isLoggedIn, waitForLogin, openChat, currentChat, sendMessage, screenshot, close: () => ws.close() };
+  return { send, evaluate, waitFor, isLoggedIn, waitForLogin, openChat, currentChat, currentChatPhone, assertAllowedChat, sendMessage, screenshot, close: () => ws.close() };
 }
