@@ -70,6 +70,11 @@ export function sanitizePhotoDenial(text: string): string {
     /(não|nao)\s+(é|e)\s+possível\s+(enviar|mandar)\s+(a\s+)?(foto|imagem)[^.!?\n]*[.!?]?/gi;
   output = output.replace(impossible, 'Claro! Vou enviar a foto.');
 
+  // Placeholders que o modelo inventa para "marcar" a foto. A imagem real é enviada
+  // pelo backend; no texto deve ficar só "Vou enviar a foto".
+  output = output.replace(/\s*\[(?:foto|imagem)[^\]]*\]/gi, '');
+  output = output.replace(/!\[[^\]]*\]\([^)]*\)/g, '');
+
   return output.replace(/\s{2,}/g, ' ').replace(/\s+([.!?])/g, '$1').trim();
 }
 
