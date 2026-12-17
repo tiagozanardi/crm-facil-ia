@@ -5,6 +5,7 @@ import { getRequestStore } from '../helpers/tenant.js';
 import { requireDevAccess } from '../auth/middleware.js';
 import { APP_TIME_ZONE } from '../helpers/mappers.js';
 import { assertApiKeyConfigured, generateDevDiagnosis, MissingApiKeyError } from '../services/ai.js';
+import { estimateAiCostUsd, LEGACY_COST_MODEL } from '../services/aiPricing.js';
 
 export const devLogsRouter = Router();
 
@@ -44,9 +45,28 @@ const SERVICE_FROM_QUERY: Record<string, ServiceName> = {
   Token_Billing: ServiceName.TOKEN_BILLING,
 };
 
-// Preço aproximado do gpt-4o-mini (USD por 1M de tokens).
-const COST_PER_INPUT_TOKEN = 0.15 / 1_000_000;
-const COST_PER_OUTPUT_TOKEN = 0.6 / 1_000_000;
+/** Custo de um log: usa o `metadata.costUsd` gravado na chamada; logs antigos caem no preço do gpt-4o-mini. */
+function logCostUsd(log: {
+  tokensIn: number | null;
+  tokensOut: number | null;
+  metadata: unknown;
+}): number {
+  const metadata =
+    log.metadata && typeof log.metadata === 'object'
+      ? (log.metadata as Record<string, unknown>)
+      : null;
+
+  if (typeof metadata?.costUsd === 'number' && Number.isFinite(metadata.costUsd)) {
+    return metadata.costUsd;
+  }
+
+  return estimateAiCostUsd({
+    model: LEGACY_COST_MODEL,
+    tokensIn: log.tokensIn ?? 0,
+    tokensOut: log.tokensOut ?? 0,
+    cachedTokens: typeof metadata?.cachedTokens === 'number' ? metadata.cachedTokens : 0,
+  });
+}
 
 /** `YYYY-MM-DD HH:mm:ss` no fuso da loja (a Vercel roda em UTC). */
 function formatTimestamp(date: Date): string {
@@ -122,7 +142,14 @@ devLogsRouter.get('/', async (req, res) => {
       prisma.devLog.count({ where }),
       prisma.devLog.findMany({
         where: { storeId: store.id, createdAt: { gte: new Date(Date.now() - 30 * 24 * 3600 * 1000) } },
-        select: { level: true, service: true, tokensIn: true, tokensOut: true, latencyMs: true },
+        select: {
+          level: true,
+          service: true,
+          tokensIn: true,
+          tokensOut: true,
+          latencyMs: true,
+          metadata: true,
+        },
       }),
       prisma.devLog.findFirst({
         where: { storeId: store.id },
@@ -150,6 +177,8 @@ devLogsRouter.get('/', async (req, res) => {
       byService[name] = (byService[name] ?? 0) + 1;
     }
 
+    const estimatedCostUsd = aggregation.reduce((acc, log) => acc + logCostUsd(log), 0);
+
     res.json({
       logs: logs.map(formatDevLog),
       total,
@@ -159,8 +188,7 @@ devLogsRouter.get('/', async (req, res) => {
         tokensIn,
         tokensOut,
         tokensTotal: tokensIn + tokensOut,
-        estimatedCostUsd:
-          tokensIn * COST_PER_INPUT_TOKEN + tokensOut * COST_PER_OUTPUT_TOKEN,
+        estimatedCostUsd,
         aiCalls,
         errors,
         warnings,
@@ -212,7 +240,7 @@ devLogsRouter.post('/:id/diagnose', async (req, res) => {
     }
     console.error('Erro ao diagnosticar log:', error);
     res.status(502).json({
-      error: 'Falha ao gerar diagnóstico com a IA. Verifique a chave OPENAI_API_KEY.',
+      error: 'Falha ao gerar diagnóstico com a IA. Verifique OPENAI_API_KEY e DEEPSEEK_API_KEY.',
       details: error?.message,
     });
   }

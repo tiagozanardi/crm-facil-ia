@@ -1,6 +1,16 @@
 import type OpenAI from 'openai';
 import { prisma } from '../db.js';
-import { getOpenAIClient, buildSystemPrompt, OPENAI_MODEL } from './openai.js';
+import {
+  buildSystemPromptParts,
+  createAuxChatCompletion,
+  extractUsageMetrics,
+  getChatModelConfig,
+  OPENAI_PROMPT_CACHE_ENABLED,
+  OPENAI_REASONING_EFFORT,
+  supportsExplicitPromptCache,
+  supportsReasoningEffort,
+} from './openai.js';
+import { estimateAiCostUsd } from './aiPricing.js';
 import {
   DEFAULT_HISTORY_TOKEN_BUDGET,
   buildMemoryBlock,
@@ -121,7 +131,7 @@ export async function generateAIReply({
   leadId,
   conversationId,
 }: GenerateReplyInput): Promise<GenerateReplyResult> {
-  const openai: OpenAI = getOpenAIClient();
+  const chatConfig = getChatModelConfig();
 
   const [store, products, quickReplies, aiConfig, knowledgeItems, playbook] = await Promise.all([
     prisma.store.findUnique({ where: { id: storeId } }),
@@ -155,7 +165,7 @@ export async function generateAIReply({
     vipGroupLink: store.vipGroupLink || undefined,
   };
 
-  const systemPrompt = buildSystemPrompt(
+  const promptParts = buildSystemPromptParts(
     {
       name: store.name,
       whatsappNumber: store.whatsappNumber,
@@ -187,21 +197,51 @@ export async function generateAIReply({
 
   const trimmedHistory = trimHistoryByBudget(history, historyBudget);
 
+  // Cache explícito: marca o fim do prefixo estável (regras + tom + playbook). O catálogo
+  // e o estoque ficam de fora do breakpoint porque mudam a cada venda.
+  const promptCacheEnabled =
+    OPENAI_PROMPT_CACHE_ENABLED && supportsExplicitPromptCache(chatConfig.model);
+
+  const systemMessage: OpenAI.ChatCompletionSystemMessageParam = promptCacheEnabled
+    ? {
+        role: 'system',
+        content: [
+          {
+            type: 'text',
+            text: promptParts.stable,
+            prompt_cache_breakpoint: { mode: 'explicit' },
+          },
+          { type: 'text', text: promptParts.dynamic },
+        ],
+      }
+    : { role: 'system', content: promptParts.full };
+
   const messages: OpenAI.ChatCompletionMessageParam[] = [
-    { role: 'system', content: systemPrompt },
+    systemMessage,
     ...(memoryBlock ? [{ role: 'system' as const, content: memoryBlock }] : []),
     ...trimmedHistory.entries,
     { role: 'user', content: userMessage.trim() },
   ];
 
   const startTime = Date.now();
+  const reasoningSupported = supportsReasoningEffort(chatConfig.model);
+  const reasoningEffort = reasoningSupported ? OPENAI_REASONING_EFFORT : 'none';
 
   try {
-    const completion = await openai.chat.completions.create({
-      model: OPENAI_MODEL,
+    const completion = await chatConfig.client.chat.completions.create({
+      model: chatConfig.model,
       messages,
-      temperature: 0.7,
-      max_tokens: 300,
+      // Com raciocínio ativo o modelo não aceita temperatura na Chat Completions.
+      ...(reasoningEffort === 'none' ? { temperature: 0.7 } : {}),
+      ...(reasoningSupported
+        ? { max_completion_tokens: 300, reasoning_effort: reasoningEffort }
+        : { max_tokens: 300 }),
+      ...(promptCacheEnabled
+        ? {
+            prompt_cache_key: `crm:${storeId}:chat:v1`,
+            prompt_cache_options: { mode: 'explicit' as const, ttl: '30m' as const },
+          }
+        : {}),
     });
 
     const latencyMs = Date.now() - startTime;
@@ -209,8 +249,16 @@ export async function generateAIReply({
     // Guardrail determinístico: mesmo que o modelo escorregue, o cliente nunca
     // recebe "não consigo enviar fotos" nem é mandado para um site inexistente.
     const responseText = sanitizePhotoDenial(rawResponseText);
-    const tokensIn = completion.usage?.prompt_tokens || 0;
-    const tokensOut = completion.usage?.completion_tokens || 0;
+    const usage = extractUsageMetrics(completion.usage);
+    const { tokensIn, tokensOut, cachedTokens, cacheWriteTokens, reasoningTokens } = usage;
+    const costUsd = estimateAiCostUsd({
+      provider: chatConfig.provider,
+      model: chatConfig.model,
+      tokensIn,
+      tokensOut,
+      cachedTokens,
+      cacheWriteTokens,
+    });
 
     // Log técnico assíncrono: nunca deve derrubar a resposta ao lojista.
     prisma.devLog
@@ -224,7 +272,8 @@ export async function generateAIReply({
           tokensOut,
           latencyMs,
           metadata: {
-            model: OPENAI_MODEL,
+            provider: chatConfig.provider,
+            model: chatConfig.model,
             source,
             tone: configContext.tone,
             emojiIntensity: configContext.emojiIntensity,
@@ -237,6 +286,11 @@ export async function generateAIReply({
             playbookTokensEstimate: playbook.tokensEstimate,
             playbookOmitted: playbook.omitted,
             learningsUsed: playbook.usedIds.slice(0, 20),
+            cachedTokens,
+            cacheWriteTokens,
+            reasoningTokens,
+            promptCache: promptCacheEnabled ? 'explicit' : 'off',
+            costUsd,
           },
         },
       })
@@ -247,7 +301,7 @@ export async function generateAIReply({
 
     return {
       response: responseText,
-      model: OPENAI_MODEL,
+      model: chatConfig.model,
       tokensUsed: tokensIn + tokensOut,
       tokensIn,
       tokensOut,
@@ -264,7 +318,12 @@ export async function generateAIReply({
           service: 'OPENAI',
           message: `Erro na geração IA (${source}): ${err?.message || 'erro desconhecido'}`,
           latencyMs,
-          metadata: { error: err?.message, model: OPENAI_MODEL, source },
+          metadata: {
+            error: err?.message,
+            provider: chatConfig.provider,
+            model: chatConfig.model,
+            source,
+          },
         },
       })
       .catch(() => {});
@@ -305,8 +364,6 @@ export interface DevDiagnosisResult {
  * Usa um prompt de engenheiro sênior (diferente do prompt de atendimento).
  */
 export async function generateDevDiagnosis(input: DevDiagnosisInput): Promise<DevDiagnosisResult> {
-  const openai = getOpenAIClient();
-
   const metadataText = input.metadata
     ? JSON.stringify(input.metadata, null, 2).slice(0, 1200)
     : 'Sem metadados adicionais.';
@@ -333,20 +390,27 @@ Seja específico e curto (máximo 180 palavras). Se os dados não permitirem con
 
   const startTime = Date.now();
 
-  const completion = await openai.chat.completions.create({
-    model: OPENAI_MODEL,
+  const { completion, config } = await createAuxChatCompletion({
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt },
     ],
     temperature: 0.2,
-    max_tokens: 400,
+    maxTokens: 400,
   });
 
   const latencyMs = Date.now() - startTime;
   const diagnosis = completion.choices[0]?.message?.content?.trim() || '';
-  const tokensIn = completion.usage?.prompt_tokens || 0;
-  const tokensOut = completion.usage?.completion_tokens || 0;
+  const usage = extractUsageMetrics(completion.usage);
+  const { tokensIn, tokensOut, cachedTokens, cacheWriteTokens } = usage;
+  const costUsd = estimateAiCostUsd({
+    provider: config.provider,
+    model: config.model,
+    tokensIn,
+    tokensOut,
+    cachedTokens,
+    cacheWriteTokens,
+  });
 
   prisma.devLog
     .create({
@@ -358,10 +422,22 @@ Seja específico e curto (máximo 180 palavras). Se os dados não permitirem con
         tokensIn,
         tokensOut,
         latencyMs,
-        metadata: { source: 'dev-diagnosis', model: OPENAI_MODEL },
+        metadata: {
+          source: 'dev-diagnosis',
+          provider: config.provider,
+          model: config.model,
+          cachedTokens,
+          cacheWriteTokens,
+          costUsd,
+        },
       },
     })
     .catch(() => {});
 
-  return { diagnosis, model: OPENAI_MODEL, tokensUsed: tokensIn + tokensOut, latencyMs };
+  return {
+    diagnosis,
+    model: config.model,
+    tokensUsed: tokensIn + tokensOut,
+    latencyMs,
+  };
 }

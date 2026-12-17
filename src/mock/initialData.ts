@@ -358,7 +358,7 @@ export const initialDevLogs: DevLogItem[] = [
     timestamp: '2026-11-13 09:28:15',
     level: 'ai_call',
     service: 'OpenAI',
-    message: 'Geração de resposta para Dra. Camila (lead-1). Modelo: gpt-4o-mini. Latência: 840ms. Tokens: 312 in / 68 out.',
+    message: 'Geração de resposta para Dra. Camila (lead-1). Modelo: gpt-6-luna. Latência: 840ms. Tokens: 312 in / 68 out.',
     storeId: 'malas-slz'
   },
   {

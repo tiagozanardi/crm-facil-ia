@@ -27,7 +27,7 @@ const LEVEL_OPTIONS = [
 
 const SERVICE_OPTIONS = [
   { value: '', label: 'Todos os serviços' },
-  { value: 'OpenAI', label: 'OpenAI' },
+  { value: 'OpenAI', label: 'IA (LLM)' },
   { value: 'Evolution_API', label: 'Evolution API' },
   { value: 'CRM_Webhook', label: 'CRM Webhook' },
   { value: 'Gemini', label: 'Gemini' },
@@ -170,7 +170,7 @@ export const DevAdminView: React.FC = () => {
         
         <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500">OpenAI (LLM)</span>
+            <span className="text-xs font-semibold text-gray-500">IA (LLM)</span>
             <Cpu className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="mt-2 text-lg font-bold text-gray-900">
@@ -292,15 +292,23 @@ export const DevAdminView: React.FC = () => {
                         {levelLabel(log.level)}
                       </span>
                       <span className="px-1.5 py-0.2 rounded font-bold uppercase bg-gray-100 text-gray-700">
-                        {log.service}
+                        {log.details?.provider === 'deepseek' ? 'DeepSeek' : log.service}
                       </span>
                     </div>
                   </div>
                   <p className="font-medium text-gray-800 leading-snug">{log.message}</p>
                   {(log.tokensIn || log.tokensOut || log.latencyMs) ? (
-                    <div className="mt-1.5 flex items-center gap-3 text-[10px] text-gray-400 font-mono">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[10px] text-gray-400 font-mono">
                       <span>{log.tokensIn ?? 0} in / {log.tokensOut ?? 0} out</span>
                       <span>{log.latencyMs ?? 0}ms</span>
+                      {log.details?.model ? (
+                        <span>
+                          {log.details.provider === 'deepseek' ? 'DeepSeek' : 'OpenAI'} · {log.details.model}
+                        </span>
+                      ) : null}
+                      {typeof log.details?.cachedTokens === 'number' && log.details.cachedTokens > 0 ? (
+                        <span>{log.details.cachedTokens} em cache</span>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -333,7 +341,7 @@ export const DevAdminView: React.FC = () => {
                 <h3 className="text-xs font-bold text-gray-900">Assistente Dev IA</h3>
               </div>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">
-                OpenAI
+                LLM
               </span>
             </div>
 
@@ -346,6 +354,17 @@ export const DevAdminView: React.FC = () => {
                   <div><strong>Tenant:</strong> {selectedLog.storeId}</div>
                   {(selectedLog.tokensIn || selectedLog.tokensOut) ? (
                     <div><strong>Tokens:</strong> {selectedLog.tokensIn ?? 0} in / {selectedLog.tokensOut ?? 0} out</div>
+                  ) : null}
+                  {selectedLog.details?.model ? (
+                    <div>
+                      <strong>Modelo:</strong> {selectedLog.details.provider ?? 'openai'} / {selectedLog.details.model}
+                    </div>
+                  ) : null}
+                  {typeof selectedLog.details?.cachedTokens === 'number' ? (
+                    <div><strong>Cache:</strong> {selectedLog.details.cachedTokens} tokens lidos</div>
+                  ) : null}
+                  {typeof selectedLog.details?.costUsd === 'number' ? (
+                    <div><strong>Custo est.:</strong> US$ {selectedLog.details.costUsd.toFixed(6)}</div>
                   ) : null}
                   {selectedLog.latencyMs ? (
                     <div><strong>Latência:</strong> {selectedLog.latencyMs}ms</div>

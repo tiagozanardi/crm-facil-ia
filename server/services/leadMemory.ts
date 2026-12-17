@@ -1,6 +1,7 @@
 import type { MessageSender } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getOpenAIClient, OPENAI_MODEL } from './openai.js';
+import { createAuxChatCompletion, extractUsageMetrics } from './openai.js';
+import { estimateAiCostUsd } from './aiPricing.js';
 
 /**
  * Memória do lead — duas camadas complementares ao histórico literal:
@@ -299,13 +300,10 @@ export async function refreshLeadMemoryIfDue(input: RefreshInput): Promise<LeadM
 
     const previousFacts = sanitizeFacts(current?.facts);
     const transcript = buildTranscript(pending);
-    const openai = getOpenAIClient();
-
-    const completion = await openai.chat.completions.create({
-      model: OPENAI_MODEL,
+    const { completion, config } = await createAuxChatCompletion({
       temperature: 0.2,
-      max_tokens: 600,
-      response_format: { type: 'json_object' },
+      maxTokens: 600,
+      jsonMode: true,
       messages: [
         { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
         {
@@ -352,9 +350,17 @@ export async function refreshLeadMemoryIfDue(input: RefreshInput): Promise<LeadM
       },
     });
 
-    const tokensIn = completion.usage?.prompt_tokens || 0;
-    const tokensOut = completion.usage?.completion_tokens || 0;
+    const usage = extractUsageMetrics(completion.usage);
+    const { tokensIn, tokensOut, cachedTokens, cacheWriteTokens } = usage;
     const latencyMs = Date.now() - startedAt;
+    const costUsd = estimateAiCostUsd({
+      provider: config.provider,
+      model: config.model,
+      tokensIn,
+      tokensOut,
+      cachedTokens,
+      cacheWriteTokens,
+    });
 
     // Log técnico assíncrono (não pode derrubar a geração da resposta).
     prisma.devLog
@@ -369,10 +375,15 @@ export async function refreshLeadMemoryIfDue(input: RefreshInput): Promise<LeadM
           latencyMs,
           metadata: {
             kind: 'lead-memory',
+            provider: config.provider,
+            model: config.model,
             leadId: input.leadId,
             summarizedMessages: pending.length,
             facts: Object.keys(facts).length,
             summaryChars: summary?.length ?? 0,
+            cachedTokens,
+            cacheWriteTokens,
+            costUsd,
           },
         },
       })

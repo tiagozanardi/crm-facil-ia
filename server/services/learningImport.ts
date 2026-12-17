@@ -7,7 +7,7 @@
  *     número da loja ou o autor que mais escreve).
  *  3. `buildExtractionChunks` — transcript anonimizado ("LOJA"/"CLIENTE"), chunks de ~150
  *     mensagens, com teto de mensagens para controlar custo/tempo.
- *  4. `extractPatterns` — map paralelo + reduce via `gpt-4o-mini` (JSON), extraindo padrões
+ *  4. `extractPatterns` — map paralelo + reduce via modelo auxiliar (DeepSeek, JSON), extraindo padrões
  *     de comunicação e regras gerais da loja.
  *  5. Persistência de candidatos `PENDING` em `ai_learnings` + `KnowledgeImport` (REVIEW).
  *     Nada entra no prompt antes de `applyLearningImport` aprovar.
@@ -26,7 +26,12 @@ import {
   type KnowledgeImport,
 } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getOpenAIClient, OPENAI_MODEL } from './openai.js';
+import {
+  createAuxChatCompletion,
+  extractUsageMetrics,
+  getAuxModelSelection,
+} from './openai.js';
+import { estimateAiCostUsd } from './aiPricing.js';
 import {
   LearningValidationError,
   MAX_CONTENT_CHARS,
@@ -684,6 +689,7 @@ interface ChunkResult {
   styleSummary: string;
   tokensIn: number;
   tokensOut: number;
+  cachedTokens: number;
   latencyMs: number;
 }
 
@@ -795,39 +801,38 @@ async function extractChunk(
   chunk: ExtractionChunk,
   storeName: string,
 ): Promise<ChunkResult> {
-  const openai = getOpenAIClient();
   const startedAt = Date.now();
 
-  const completion = await openai.chat.completions.create(
-    {
-      model: OPENAI_MODEL,
-      temperature: 0.2,
-      max_tokens: 1400,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: EXTRACTION_SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: [
-            `Loja: ${storeName}`,
-            `Trecho ${chunk.index + 1} de ${chunk.total} (${chunk.messageCount} mensagens, arquivo "${chunk.conversationLabel}").`,
-            'Extraia os padrões generalizáveis deste trecho.',
-            '',
-            chunk.text,
-          ].join('\n'),
-        },
-      ],
-    },
+  const { completion } = await createAuxChatCompletion({
+    temperature: 0.2,
+    maxTokens: 1400,
+    jsonMode: true,
+    messages: [
+      { role: 'system', content: EXTRACTION_SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: [
+          `Loja: ${storeName}`,
+          `Trecho ${chunk.index + 1} de ${chunk.total} (${chunk.messageCount} mensagens, arquivo "${chunk.conversationLabel}").`,
+          'Extraia os padrões generalizáveis deste trecho.',
+          '',
+          chunk.text,
+        ].join('\n'),
+      },
+    ],
     // Limite por chamada: a rota de importação precisa caber no maxDuration da Vercel.
-    { timeout: 30_000, maxRetries: 0 },
-  );
+    timeoutMs: 30_000,
+    maxRetries: 0,
+  });
 
   const parsed = parseJsonObject(completion.choices[0]?.message?.content ?? '');
+  const usage = extractUsageMetrics(completion.usage);
   return {
     learnings: sanitizeExtractedLearnings(parsed),
     styleSummary: sanitizeStyleSummary(parsed.styleSummary),
-    tokensIn: completion.usage?.prompt_tokens || 0,
-    tokensOut: completion.usage?.completion_tokens || 0,
+    tokensIn: usage.tokensIn,
+    tokensOut: usage.tokensOut,
+    cachedTokens: usage.cachedTokens,
     latencyMs: Date.now() - startedAt,
   };
 }
@@ -835,8 +840,14 @@ async function extractChunk(
 async function consolidateExtractions(
   results: ChunkResult[],
   storeName: string,
-): Promise<{ learnings: ExtractedLearning[]; styleSummary: string; tokensIn: number; tokensOut: number; latencyMs: number }> {
-  const openai = getOpenAIClient();
+): Promise<{
+  learnings: ExtractedLearning[];
+  styleSummary: string;
+  tokensIn: number;
+  tokensOut: number;
+  cachedTokens: number;
+  latencyMs: number;
+}> {
   const startedAt = Date.now();
   const payload = results.map((result, index) => ({
     trecho: index + 1,
@@ -850,33 +861,33 @@ async function consolidateExtractions(
     })),
   }));
 
-  const completion = await openai.chat.completions.create(
-    {
-      model: OPENAI_MODEL,
-      temperature: 0.1,
-      max_tokens: 1800,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: CONSOLIDATION_SYSTEM_PROMPT },
-        {
-          role: 'user',
-          content: [
-            `Loja: ${storeName}`,
-            'Extrações parciais:',
-            JSON.stringify(payload).slice(0, 24_000),
-          ].join('\n'),
-        },
-      ],
-    },
-    { timeout: 20_000, maxRetries: 0 },
-  );
+  const { completion } = await createAuxChatCompletion({
+    temperature: 0.1,
+    maxTokens: 1800,
+    jsonMode: true,
+    messages: [
+      { role: 'system', content: CONSOLIDATION_SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: [
+          `Loja: ${storeName}`,
+          'Extrações parciais:',
+          JSON.stringify(payload).slice(0, 24_000),
+        ].join('\n'),
+      },
+    ],
+    timeoutMs: 20_000,
+    maxRetries: 0,
+  });
 
   const parsed = parseJsonObject(completion.choices[0]?.message?.content ?? '');
+  const usage = extractUsageMetrics(completion.usage);
   return {
     learnings: sanitizeExtractedLearnings(parsed).slice(0, MAX_CONSOLIDATED_ITEMS),
     styleSummary: sanitizeStyleSummary(parsed.styleSummary),
-    tokensIn: completion.usage?.prompt_tokens || 0,
-    tokensOut: completion.usage?.completion_tokens || 0,
+    tokensIn: usage.tokensIn,
+    tokensOut: usage.tokensOut,
+    cachedTokens: usage.cachedTokens,
     latencyMs: Date.now() - startedAt,
   };
 }
@@ -890,6 +901,7 @@ export async function extractPatterns(
   styleSummary: string;
   tokensIn: number;
   tokensOut: number;
+  cachedTokens: number;
   latencyMs: number;
   chunkLatenciesMs: number[];
   reduceLatencyMs: number;
@@ -900,6 +912,7 @@ export async function extractPatterns(
       styleSummary: '',
       tokensIn: 0,
       tokensOut: 0,
+      cachedTokens: 0,
       latencyMs: 0,
       chunkLatenciesMs: [],
       reduceLatencyMs: 0,
@@ -913,7 +926,14 @@ export async function extractPatterns(
         return await extractChunk(chunk, storeName);
       } catch {
         // Um bloco problemático não invalida a importação inteira.
-        return { learnings: [], styleSummary: '', tokensIn: 0, tokensOut: 0, latencyMs: 0 };
+        return {
+          learnings: [],
+          styleSummary: '',
+          tokensIn: 0,
+          tokensOut: 0,
+          cachedTokens: 0,
+          latencyMs: 0,
+        };
       }
     }),
   );
@@ -930,6 +950,7 @@ export async function extractPatterns(
       styleSummary: results[0].styleSummary,
       tokensIn: results[0].tokensIn,
       tokensOut: results[0].tokensOut,
+      cachedTokens: results[0].cachedTokens,
       latencyMs: Date.now() - startedAt,
       chunkLatenciesMs,
       reduceLatencyMs: 0,
@@ -938,6 +959,7 @@ export async function extractPatterns(
 
   const baseTokensIn = results.reduce((sum, result) => sum + result.tokensIn, 0);
   const baseTokensOut = results.reduce((sum, result) => sum + result.tokensOut, 0);
+  const baseCachedTokens = results.reduce((sum, result) => sum + result.cachedTokens, 0);
   const reduceStartedAt = Date.now();
 
   try {
@@ -947,6 +969,7 @@ export async function extractPatterns(
       styleSummary: consolidated.styleSummary,
       tokensIn: baseTokensIn + consolidated.tokensIn,
       tokensOut: baseTokensOut + consolidated.tokensOut,
+      cachedTokens: baseCachedTokens + consolidated.cachedTokens,
       latencyMs: Date.now() - startedAt,
       chunkLatenciesMs,
       reduceLatencyMs: Date.now() - reduceStartedAt,
@@ -961,6 +984,7 @@ export async function extractPatterns(
       styleSummary: results.map((result) => result.styleSummary).filter(Boolean).join(' ').slice(0, 600),
       tokensIn: baseTokensIn,
       tokensOut: baseTokensOut,
+      cachedTokens: baseCachedTokens,
       latencyMs: Date.now() - startedAt,
       chunkLatenciesMs,
       reduceLatencyMs: Date.now() - reduceStartedAt,
@@ -1134,6 +1158,15 @@ export async function createLearningImport(input: {
       },
     });
 
+    const auxSelection = getAuxModelSelection();
+    const importCostUsd = estimateAiCostUsd({
+      provider: auxSelection.provider,
+      model: auxSelection.model,
+      tokensIn: extraction.tokensIn,
+      tokensOut: extraction.tokensOut,
+      cachedTokens: extraction.cachedTokens,
+    });
+
     // Log técnico resumido (sem conteúdo das conversas). Aguardado para o teste/limpeza
     // conseguir encontrá-lo de forma determinística; falha de log não derruba a importação.
     await prisma.devLog
@@ -1161,7 +1194,10 @@ export async function createLearningImport(input: {
             duplicates: duplicates.length,
             extractionTokensIn: extraction.tokensIn,
             extractionTokensOut: extraction.tokensOut,
-            model: OPENAI_MODEL,
+            cachedTokens: extraction.cachedTokens,
+            provider: auxSelection.provider,
+            model: auxSelection.model,
+            costUsd: importCostUsd,
           },
         },
       })
@@ -1189,7 +1225,12 @@ export async function createLearningImport(input: {
           service: 'OPENAI',
           message: `Falha na importação de conversas: ${message.slice(0, 200)}`,
           latencyMs: Date.now() - startedAt,
-          metadata: { kind: 'learning-import', importId: batch.id, error: message.slice(0, 400) },
+          metadata: {
+            kind: 'learning-import',
+            importId: batch.id,
+            error: message.slice(0, 400),
+            ...getAuxModelSelection(),
+          },
         },
       })
       .catch(() => {});

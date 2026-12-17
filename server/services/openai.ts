@@ -1,12 +1,30 @@
 import OpenAI from 'openai';
 
+// ----------------------------------------------------------------
+// Clientes e seleção de modelo
+//
+//  - Atendimento (auto-resposta do WhatsApp, "Responder com IA" e Playground):
+//    OpenAI `gpt-6-luna` por padrão.
+//  - Tarefas auxiliares (memória do lead, extração da importação de conversas e
+//    diagnóstico de log): DeepSeek `deepseek-flash` por padrão, com fallback para
+//    o modelo OpenAI de atendimento quando a chave DeepSeek não está configurada.
+// ----------------------------------------------------------------
+
+const PLACEHOLDER_KEYS = new Set(['', 'SUA_CHAVE_AQUI', 'sk-...']);
+
+function usableApiKey(value: string | undefined): string | null {
+  const key = value?.trim();
+  if (!key || PLACEHOLDER_KEYS.has(key)) return null;
+  return key;
+}
+
 // Singleton do cliente OpenAI
 let _client: OpenAI | null = null;
 
 export function getOpenAIClient(): OpenAI {
   if (!_client) {
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey || apiKey === 'SUA_CHAVE_AQUI') {
+    const apiKey = usableApiKey(process.env.OPENAI_API_KEY);
+    if (!apiKey) {
       throw new Error('OPENAI_API_KEY não configurada no .env');
     }
     _client = new OpenAI({ apiKey });
@@ -14,7 +32,210 @@ export function getOpenAIClient(): OpenAI {
   return _client;
 }
 
-export const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+// Atendimento: GPT-6 Luna (configurável por OPENAI_MODEL).
+export const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-6-luna';
+
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+const REASONING_EFFORTS: readonly ReasoningEffort[] = [
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+];
+
+function parseReasoningEffort(value: string | undefined): ReasoningEffort {
+  const normalized = (value || 'none').trim().toLowerCase() as ReasoningEffort;
+  return REASONING_EFFORTS.includes(normalized) ? normalized : 'none';
+}
+
+/**
+ * Esforço de raciocínio do atendimento. `none` mantém a latência baixa no WhatsApp;
+ * pode ser aumentado por env sem mudar código. Para modelos que raciocinam, a
+ * temperatura deixa de ser enviada (ver `createChatCompletion`).
+ */
+export const OPENAI_REASONING_EFFORT = parseReasoningEffort(process.env.OPENAI_REASONING_EFFORT);
+
+/** Cache explícito de prompt (breakpoints) — a chave liga/desliga a feature. */
+export const OPENAI_PROMPT_CACHE_ENABLED =
+  (process.env.OPENAI_PROMPT_CACHE || 'true').trim().toLowerCase() !== 'false';
+
+/** Breakpoints explícitos existem a partir do GPT-5.6 (inclusive GPT-6). */
+export function supportsExplicitPromptCache(model: string): boolean {
+  const match = /^gpt-(\d+)(?:\.(\d+))?/i.exec(model.trim());
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2] ?? 0);
+  return major > 5 || (major === 5 && minor >= 6);
+}
+
+/** Modelos que aceitam `reasoning_effort` (e então usam `max_completion_tokens`). */
+export function supportsReasoningEffort(model: string): boolean {
+  const name = model.trim().toLowerCase();
+  if (/^o[1-9]/.test(name)) return true;
+  const match = /^gpt-(\d+)(?:\.(\d+))?/.exec(name);
+  if (!match) return false;
+  return Number(match[1]) >= 5;
+}
+
+// DeepSeek — tarefas auxiliares (memória, importação de conversas, diagnóstico de log).
+let _deepseekClient: OpenAI | null = null;
+export const DEEPSEEK_MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-flash';
+export const DEEPSEEK_BASE_URL = process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
+
+export function hasDeepSeekApiKey(): boolean {
+  return usableApiKey(process.env.DEEPSEEK_API_KEY) !== null;
+}
+
+export function getDeepSeekClient(): OpenAI {
+  if (!_deepseekClient) {
+    const apiKey = usableApiKey(process.env.DEEPSEEK_API_KEY);
+    if (!apiKey) {
+      throw new Error('DEEPSEEK_API_KEY não configurada no .env');
+    }
+    _deepseekClient = new OpenAI({
+      apiKey,
+      baseURL: DEEPSEEK_BASE_URL,
+      timeout: 30_000,
+      maxRetries: 1,
+    });
+  }
+  return _deepseekClient;
+}
+
+export type AiProvider = 'openai' | 'deepseek';
+
+export interface AiModelSelection {
+  provider: AiProvider;
+  model: string;
+}
+
+export interface AiModelConfig extends AiModelSelection {
+  client: OpenAI;
+}
+
+/** Modelo de atendimento (não importa se o OpenAI não estiver configurado). */
+export function getChatModelSelection(): AiModelSelection {
+  return { provider: 'openai', model: OPENAI_MODEL };
+}
+
+export function getChatModelConfig(): AiModelConfig {
+  return { ...getChatModelSelection(), client: getOpenAIClient() };
+}
+
+/**
+ * Modelo auxiliar: DeepSeek quando houver chave e `AI_AUX_PROVIDER` não for "openai";
+ * caso contrário, cai no modelo OpenAI (OPENAI_AUX_MODEL ou o de atendimento).
+ */
+export function getAuxModelSelection(): AiModelSelection {
+  const preference = (process.env.AI_AUX_PROVIDER || 'deepseek').trim().toLowerCase();
+  if (preference !== 'openai' && hasDeepSeekApiKey()) {
+    return { provider: 'deepseek', model: DEEPSEEK_MODEL };
+  }
+  return {
+    provider: 'openai',
+    model: process.env.OPENAI_AUX_MODEL?.trim() || OPENAI_MODEL,
+  };
+}
+
+export function getAuxModelConfig(): AiModelConfig {
+  const selection = getAuxModelSelection();
+  return {
+    ...selection,
+    client: selection.provider === 'deepseek' ? getDeepSeekClient() : getOpenAIClient(),
+  };
+}
+
+export interface UsageMetrics {
+  tokensIn: number;
+  tokensOut: number;
+  cachedTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
+}
+
+/**
+ * Extrai tokens e cache dos dois formatos: OpenAI (`prompt_tokens_details.cached_tokens`
+ * e `cache_write_tokens`) e DeepSeek (`usage.prompt_cache_hit_tokens`).
+ */
+export function extractUsageMetrics(usage: unknown): UsageMetrics {
+  const value = (usage ?? {}) as {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
+    completion_tokens_details?: { reasoning_tokens?: number };
+    prompt_cache_hit_tokens?: number;
+  };
+  return {
+    tokensIn: value.prompt_tokens ?? 0,
+    tokensOut: value.completion_tokens ?? 0,
+    cachedTokens:
+      value.prompt_tokens_details?.cached_tokens ?? value.prompt_cache_hit_tokens ?? 0,
+    cacheWriteTokens: value.prompt_tokens_details?.cache_write_tokens ?? 0,
+    reasoningTokens: value.completion_tokens_details?.reasoning_tokens ?? 0,
+  };
+}
+
+export interface AuxChatOptions {
+  messages: OpenAI.ChatCompletionMessageParam[];
+  temperature: number;
+  maxTokens: number;
+  jsonMode?: boolean;
+  timeoutMs?: number;
+  maxRetries?: number;
+}
+
+/**
+ * Chamada das tarefas auxiliares. Encapsula as diferenças entre os provedores:
+ *  - DeepSeek: `max_tokens`, thinking DESLIGADO (padrão do provedor é ligado) e
+ *    cache automático de prefixo (não exige parâmetro).
+ *  - OpenAI (fallback): `max_completion_tokens` e reasoning configurável por env.
+ *
+ * O DevLog continua usando o enum `service = OPENAI` (sem migration); o provedor
+ * real vai em `metadata.provider` / `metadata.model`.
+ */
+export async function createAuxChatCompletion(
+  options: AuxChatOptions,
+): Promise<{ completion: OpenAI.ChatCompletion; config: AiModelConfig }> {
+  const config = getAuxModelConfig();
+  const body: Record<string, unknown> = {
+    model: config.model,
+    messages: options.messages,
+    temperature: options.temperature,
+    ...(options.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+  };
+
+  if (config.provider === 'deepseek') {
+    body.max_tokens = options.maxTokens;
+    // `thinking` é um campo específico do DeepSeek; o SDK OpenAI o serializa no corpo.
+    body.thinking = { type: 'disabled' };
+  } else {
+    const reasoningSupported = supportsReasoningEffort(config.model);
+    const effort = reasoningSupported ? OPENAI_REASONING_EFFORT : 'none';
+    if (reasoningSupported) {
+      body.reasoning_effort = effort;
+      body.max_completion_tokens = options.maxTokens;
+      if (effort !== 'none') {
+        // Modelos com raciocínio não aceitam temperatura na Chat Completions.
+        delete body.temperature;
+      }
+    } else {
+      body.max_tokens = options.maxTokens;
+    }
+  }
+
+  const completion = await config.client.chat.completions.create(
+    body as unknown as OpenAI.ChatCompletionCreateParamsNonStreaming,
+    {
+      ...(options.timeoutMs != null ? { timeout: options.timeoutMs } : {}),
+      ...(options.maxRetries != null ? { maxRetries: options.maxRetries } : {}),
+    },
+  );
+
+  return { completion, config };
+}
 
 // ----------------------------------------------------------------
 // Tipos de contexto para montar o system prompt
@@ -54,7 +275,19 @@ export interface StoreContext {
 // ----------------------------------------------------------------
 // Monta o System Prompt completo a partir das configs da loja
 // ----------------------------------------------------------------
-export function buildSystemPrompt(
+export interface SystemPromptParts {
+  /**
+   * Instruções + tom/CTA + playbook: o que é estável entre chamadas de uma mesma loja.
+   * É este prefixo que recebe o breakpoint de cache explícito no atendimento.
+   */
+  stable: string;
+  /** Catálogo/estoque + respostas rápidas + base + dados da loja (muda com mais frequência). */
+  dynamic: string;
+  /** Texto completo (stable + dynamic), para compatibilidade com quem só quer uma string. */
+  full: string;
+}
+
+export function buildSystemPromptParts(
   store: StoreContext,
   aiConfig: AIConfigContext,
   products: ProductContext[],
@@ -65,7 +298,7 @@ export function buildSystemPrompt(
    * `null` = a loja ainda não tem aprendizados ativos.
    */
   playbookBlock: string | null = null,
-): string {
+): SystemPromptParts {
   // 1. Tom de voz
   const toneInstructions: Record<string, string> = {
     consultivo: 'Seu tom é consultivo e elegante. Você tira dúvidas com profundidade técnica, transmite segurança e valoriza o produto sem pressão.',
@@ -135,7 +368,8 @@ export function buildSystemPrompt(
     ? knowledgeChunks.map((chunk, i) => `  [${i + 1}] ${chunk}`).join('\n')
     : 'Base de conhecimento vazia.';
 
-  return `Você é a atendente virtual da loja "${store.name}", especializada em malas de viagem, bolsas, cadeados, capas, organizadores e acessórios.
+  // Prefixo estável (pode ser cacheado): regras, tom, CTA e playbook.
+  const stable = `Você é a atendente virtual da loja "${store.name}", especializada em malas de viagem, bolsas, cadeados, capas, organizadores e acessórios.
 Você responde clientes via WhatsApp de forma natural e humana.
 
 ## REGRAS ABSOLUTAS
@@ -164,7 +398,10 @@ ${slangInstructions[aiConfig.slangType] || slangInstructions.neutro}
 ## ESTRATÉGIA DE CTA (CHAMADA PARA AÇÃO)
 ${ctaInstructions[aiConfig.ctaStrategy] || ctaInstructions.consultor_humano}
 ${playbookBlock ? `\n${playbookBlock}\n` : ''}
-## CATÁLOGO DE PRODUTOS DISPONÍVEIS (use APENAS estes)
+`;
+
+  // Parte volátil: catálogo/estoque (muda a cada venda), respostas rápidas, base e loja.
+  const dynamic = `## CATÁLOGO DE PRODUTOS DISPONÍVEIS (use APENAS estes)
 ${catalogText}
 
 ## RESPOSTAS RÁPIDAS CADASTRADAS (use quando relevante)
@@ -177,4 +414,18 @@ ${knowledgeText}
 - Nome: ${store.name}
 - WhatsApp: ${store.whatsappNumber}
 ${store.address ? `- Endereço: ${store.address}` : ''}`;
+
+  return { stable, dynamic, full: `${stable}${dynamic}` };
+}
+
+/** Compatibilidade: prompt completo em uma única string (mesmo texto de `parts.full`). */
+export function buildSystemPrompt(
+  store: StoreContext,
+  aiConfig: AIConfigContext,
+  products: ProductContext[],
+  quickReplies: QuickReplyContext[],
+  knowledgeChunks: string[] = [],
+  playbookBlock: string | null = null,
+): string {
+  return buildSystemPromptParts(store, aiConfig, products, quickReplies, knowledgeChunks, playbookBlock).full;
 }
