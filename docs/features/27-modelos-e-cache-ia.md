@@ -1,7 +1,7 @@
 # Feature Handoff: Modelos por tarefa e cache de prompt
 - **Data**: 2026-12-17
 - **Agente / Plataforma**: DeepSeek Harness
-- **Status**: Parcial — código entregue e validado no atendimento (GPT-6 Luna + cache); ativação real do DeepSeek nas tarefas auxiliares aguarda `DEEPSEEK_API_KEY`.
+- **Status**: Concluído — GPT-6 Luna + cache no atendimento e DeepSeek V4.1 Flash nas auxiliares validados em produção (2026-12-17); restam os roteiros de comunicação e os testes reais de memória/importação com DeepSeek.
 
 ### 1. Objetivo da Feature
 Sair do `gpt-4o-mini` (geração antiga) com dois modelos por papel e reduzir o custo de entrada:
@@ -41,13 +41,14 @@ Nada de schema/migration foi alterado.
 2. **DeepSeek sem chave**: o mesmo script mostra `aux: { provider: 'openai', ... }` e um diagnóstico de fallback — é o comportamento esperado até a chave ser cadastrada.
 3. **Formato da chamada DeepSeek** (sem rede externa): `npx tsx tmp/deepseek-wire-test.ts` sobe um servidor local e confirma `model: deepseek-flash`, `max_tokens`, `response_format: json_object` e `thinking: disabled`.
 4. **Na Área Dev** (ADMIN com `devAccess`): conferir no log o badge do provedor, o modelo, `N em cache` e o custo estimado no painel do log selecionado.
-5. **Vercel** (ainda não feito): cadastrar `OPENAI_MODEL=gpt-6-luna`, `OPENAI_REASONING_EFFORT=none`, `OPENAI_PROMPT_CACHE=true`, `AI_AUX_PROVIDER=deepseek`, `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL=deepseek-flash` em Production e fazer **Redeploy**. `VITE_*` não muda; a env nova não entra em deployment existente.
-6. **Build**: `npx tsc -p tsconfig.server.json --noEmit`, `npx tsc -b` e `npm run build` verdes.
+5. **Vercel (validado em 2026-12-17)**: envs cadastradas em Production (`OPENAI_MODEL=gpt-6-luna`, `OPENAI_REASONING_EFFORT=none`, `OPENAI_PROMPT_CACHE=true`, `AI_AUX_PROVIDER=deepseek`, `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL=deepseek-flash`) e Redeploy feito. Resultado: `/api/ai/generate` (2×) → 200 com `model: gpt-6-luna` (3.947 tokens de entrada; 1.793 ms e 1.127 ms); DevLog de produção com `provider: openai`, `cachedTokens: 2.844` e `costUsd: 0,00015374`; `POST /api/dev-logs/:id/diagnose` → 200 com `model: deepseek-flash` (1.142 tokens; 1.587 ms). DevLogs de teste removidos e contadores do playbook restaurados. `VITE_*` não muda; env nova não entra em deployment existente.
+6. **Local (DeepSeek real, 2026-12-17)**: `npx tsx tmp/aux-deepseek-e2e.ts` → `provider: deepseek`, `model: deepseek-flash`, 576 tokens, 1.904 ms, custo US$ 0,0002124; DevLog de teste removido.
+7. **Build**: `npx tsc -p tsconfig.server.json --noEmit`, `npx tsc -b` e `npm run build` verdes.
 
 ### 5. Pendências ou Próximos Passos
-- **Chave DeepSeek real**: não existe no `.env` local nem na Vercel neste momento. Sem ela, memória/importação/diagnóstico usam o modelo OpenAI de fallback. Colocar a chave no `.env` e rodar o teste real das três tarefas auxiliares (JSON, efeito da memória, extração de importação) antes de considerar o DeepSeek validado.
-- **Produção**: atualizar as variáveis na Vercel e redeployar (o deployment atual ainda usa o que estiver cadastrado hoje, provavelmente `gpt-4o-mini`).
+- **Testes reais restantes com DeepSeek**: o diagnóstico já foi validado localmente e em produção; ainda faltam exercitar com a chave real a **memória do lead** (resumo/fatos em JSON) e a **importação de conversas** (extração/consolidação), conferindo JSON e efeito nos prompts.
 - **Roteiros de comunicação**: rodar os 16 originais + 14 novos (K/I/S) com o GPT-6 Luna para medir erro factual, adesão ao playbook/CTA, tamanho da resposta, latência e tokens reais. Os guardrails determinísticos de preço/estoque/Pix/link continuam pendentes — o modelo novo não substitui esses dados/regras.
+- **Observação de produção**: no teste do diagnóstico, a chamada retornou 200 com `deepseek-flash`, mas o DevLog do diagnóstico não apareceu na consulta seguinte (a gravação é `prisma.devLog.create(...).catch(...)` sem `await`; em serverless o write pode se perder). Os DevLogs do Playground persistiram. Avaliar aguardar a gravação ou usar `waitUntil`.
 - **Escalonar qualidade**: se o A/B mostrar falhas factuais persistentes, testar `gpt-6.1-terra` no atendimento e ajustar `OPENAI_REASONING_EFFORT`/cache; depois disso, decidir se vale manter.
 - **Classificação no DevLog**: avaliar adicionar `DEEPSEEK` ao enum `ServiceName` (e ao filtro da UI) para separar os provedores sem depender de `metadata.provider`.
 - **Cache auxiliar**: acompanhar `cachedTokens` nos logs do DeepSeek; o cache é automático e best-effort. Se a importação crescer, considerar Batch/Flex para os blocos.
