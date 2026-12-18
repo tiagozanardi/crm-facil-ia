@@ -1,4 +1,5 @@
 import type OpenAI from 'openai';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../db.js';
 import {
   buildSystemPromptParts,
@@ -9,8 +10,11 @@ import {
   OPENAI_REASONING_EFFORT,
   supportsExplicitPromptCache,
   supportsReasoningEffort,
+  type UsageMetrics,
 } from './openai.js';
 import { estimateAiCostUsd } from './aiPricing.js';
+import { buildStockIndex, enforceStockGuard, type StockGuardResult } from './stockGuardrail.js';
+import { pauseAIForLead } from './leadState.js';
 import {
   DEFAULT_HISTORY_TOKEN_BUDGET,
   buildMemoryBlock,
@@ -23,6 +27,19 @@ import {
   trackPlaybookUsage,
   type PlaybookSelection,
 } from './learning.js';
+
+const STOCK_GUARD_ENABLED =
+  (process.env.STOCK_GUARD_ENABLED || 'true').trim().toLowerCase() !== 'false';
+
+function sumUsageMetrics(accumulated: UsageMetrics, next: UsageMetrics): UsageMetrics {
+  return {
+    tokensIn: accumulated.tokensIn + next.tokensIn,
+    tokensOut: accumulated.tokensOut + next.tokensOut,
+    cachedTokens: accumulated.cachedTokens + next.cachedTokens,
+    cacheWriteTokens: accumulated.cacheWriteTokens + next.cacheWriteTokens,
+    reasoningTokens: accumulated.reasoningTokens + next.reasoningTokens,
+  };
+}
 
 export interface ChatHistoryEntry {
   role: 'user' | 'assistant';
@@ -135,8 +152,9 @@ export async function generateAIReply({
 
   const [store, products, quickReplies, aiConfig, knowledgeItems, playbook] = await Promise.all([
     prisma.store.findUnique({ where: { id: storeId } }),
+    // Busca todos os ativos para o guardrail de estoque; o prompt recebe só os disponíveis.
     prisma.product.findMany({
-      where: { storeId, active: true, stock: { gt: 0 } },
+      where: { storeId, active: true },
       orderBy: { createdAt: 'desc' },
     }),
     prisma.quickReply.findMany({
@@ -156,6 +174,16 @@ export async function generateAIReply({
     throw new Error('Loja não encontrada no banco de dados.');
   }
 
+  const promptProducts = products.filter((product) => product.stock > 0);
+  const stockIndex = buildStockIndex(
+    products.map((product) => ({
+      id: product.id,
+      name: product.name,
+      colors: product.colors,
+      stock: product.stock,
+    })),
+  );
+
   const configContext = {
     tone: aiConfig?.tone?.toLowerCase() || 'consultivo',
     emojiIntensity: aiConfig?.emojiIntensity?.toLowerCase() || 'moderate',
@@ -172,7 +200,7 @@ export async function generateAIReply({
       address: store.address || undefined,
     },
     configContext,
-    products.map((p) => ({
+    promptProducts.map((p) => ({
       name: p.name,
       category: p.category.toLowerCase(),
       price: Number(p.price),
@@ -227,10 +255,10 @@ export async function generateAIReply({
   const reasoningSupported = supportsReasoningEffort(chatConfig.model);
   const reasoningEffort = reasoningSupported ? OPENAI_REASONING_EFFORT : 'none';
 
-  try {
-    const completion = await chatConfig.client.chat.completions.create({
+  const callChat = (requestMessages: OpenAI.ChatCompletionMessageParam[]) =>
+    chatConfig.client.chat.completions.create({
       model: chatConfig.model,
-      messages,
+      messages: requestMessages,
       // Com raciocínio ativo o modelo não aceita temperatura na Chat Completions.
       ...(reasoningEffort === 'none' ? { temperature: 0.7 } : {}),
       ...(reasoningSupported
@@ -244,12 +272,49 @@ export async function generateAIReply({
         : {}),
     });
 
-    const latencyMs = Date.now() - startTime;
+  try {
+    const completion = await callChat(messages);
+    let finishReason: string | null = completion.choices[0]?.finish_reason ?? null;
     const rawResponseText = completion.choices[0]?.message?.content?.trim() || '';
     // Guardrail determinístico: mesmo que o modelo escorregue, o cliente nunca
     // recebe "não consigo enviar fotos" nem é mandado para um site inexistente.
-    const responseText = sanitizePhotoDenial(rawResponseText);
-    const usage = extractUsageMetrics(completion.usage);
+    let responseText = sanitizePhotoDenial(rawResponseText);
+    let usage = extractUsageMetrics(completion.usage);
+    let stockGuardResult: StockGuardResult | null = null;
+    let stockGuardPaused = false;
+    let stockGuardPauseError: string | null = null;
+
+    if (STOCK_GUARD_ENABLED) {
+      stockGuardResult = await enforceStockGuard({
+        responseText,
+        index: stockIndex,
+        maxWordsPerReply: configContext.maxWordsPerReply,
+        repair: async (repairMessage) => {
+          const repairMessages: OpenAI.ChatCompletionMessageParam[] = [
+            ...messages,
+            { role: 'assistant', content: responseText },
+            { role: 'user', content: repairMessage },
+          ];
+          const repairCompletion = await callChat(repairMessages);
+          usage = sumUsageMetrics(usage, extractUsageMetrics(repairCompletion.usage));
+          finishReason = repairCompletion.choices[0]?.finish_reason ?? finishReason;
+          const repairedRaw = repairCompletion.choices[0]?.message?.content?.trim() || '';
+          return sanitizePhotoDenial(repairedRaw);
+        },
+      });
+      responseText = stockGuardResult.text;
+
+      if (stockGuardResult.action === 'blocked' && leadId) {
+        try {
+          await pauseAIForLead(store.id, leadId, store.interventionPauseHours);
+          stockGuardPaused = true;
+        } catch (error) {
+          stockGuardPauseError = error instanceof Error ? error.message : String(error);
+        }
+      }
+    }
+
+    const latencyMs = Date.now() - startTime;
     const { tokensIn, tokensOut, cachedTokens, cacheWriteTokens, reasoningTokens } = usage;
     const costUsd = estimateAiCostUsd({
       provider: chatConfig.provider,
@@ -259,6 +324,19 @@ export async function generateAIReply({
       cachedTokens,
       cacheWriteTokens,
     });
+    const stockGuardMetadata = STOCK_GUARD_ENABLED
+      ? {
+          enabled: true,
+          action: stockGuardResult?.action ?? 'pass',
+          violations: stockGuardResult?.violations ?? [],
+          repairViolations: stockGuardResult?.repairViolations ?? [],
+          repairAttempted: stockGuardResult?.repairAttempted ?? false,
+          repairError: stockGuardResult?.repairError ?? null,
+          guardError: stockGuardResult?.guardError ?? null,
+          pausedLead: stockGuardPaused,
+          pauseError: stockGuardPauseError,
+        }
+      : { enabled: false };
 
     // Log técnico assíncrono: nunca deve derrubar a resposta ao lojista.
     prisma.devLog
@@ -277,7 +355,7 @@ export async function generateAIReply({
             source,
             tone: configContext.tone,
             emojiIntensity: configContext.emojiIntensity,
-            finishReason: completion.choices[0]?.finish_reason,
+            finishReason,
             historyEntries: trimmedHistory.entries.length,
             historyTokensEstimate: trimmedHistory.tokens,
             historyTokenBudget: historyBudget,
@@ -291,10 +369,45 @@ export async function generateAIReply({
             reasoningTokens,
             promptCache: promptCacheEnabled ? 'explicit' : 'off',
             costUsd,
+            stockGuard: stockGuardMetadata as unknown as Prisma.InputJsonValue,
           },
         },
       })
       .catch(() => {});
+
+    if (STOCK_GUARD_ENABLED && stockGuardResult && stockGuardResult.action !== 'pass') {
+      await prisma.devLog
+        .create({
+          data: {
+            storeId: store.id,
+            level: 'WARN',
+            service: 'OPENAI',
+            message: `Guardrail de estoque: ${
+              stockGuardResult.action === 'repaired'
+                ? 'resposta reescrita'
+                : 'resposta substituída pelo fallback'
+            } (${stockGuardResult.violations.length} violação(ões)${
+              stockGuardPaused ? '; IA pausada para intervenção humana' : ''
+            }).`,
+            tokensIn,
+            tokensOut,
+            latencyMs,
+            metadata: {
+              kind: 'stock-guard',
+              source,
+              action: stockGuardResult.action,
+              violations: stockGuardResult.violations as unknown as Prisma.InputJsonValue,
+              repairViolations: stockGuardResult.repairViolations as unknown as Prisma.InputJsonValue,
+              repairAttempted: stockGuardResult.repairAttempted,
+              repairError: stockGuardResult.repairError ?? null,
+              guardError: stockGuardResult.guardError ?? null,
+              pausedLead: stockGuardPaused,
+              pauseError: stockGuardPauseError,
+            },
+          },
+        })
+        .catch(() => {});
+    }
 
     // Métrica de uso do playbook (assíncrona: nunca atrasa nem derruba a resposta).
     trackPlaybookUsage(store.id, playbook.usedIds);

@@ -346,9 +346,28 @@ export function buildSystemPromptParts(
           const dimInfo = base.dimensions ? ` | Medidas: ${base.dimensions}` : '';
           const desc = base.description ? ` | ${base.description}` : '';
           if (group.length > 1) {
-            const colors = group
-              .map((product) => `${product.colors.join('/') || 'única'} ${product.stock}`)
-              .join(', ');
+            // Quando cada linha tem uma única cor, soma linhas repetidas da mesma cor
+            // (ex.: GrandBag preta em duas linhas 6 + 8 vira "Preto 14") para o modelo
+            // não escolher só uma delas e subestimar o estoque.
+            const colorTotals = new Map<string, { label: string; stock: number }>();
+            let canSumByColor = true;
+            for (const product of group) {
+              const uniqueColors = [...new Set(product.colors.map((color) => color.trim()).filter(Boolean))];
+              if (uniqueColors.length !== 1) {
+                canSumByColor = false;
+                break;
+              }
+              const color = uniqueColors[0];
+              const key = color.toLowerCase();
+              const current = colorTotals.get(key);
+              if (current) current.stock += product.stock;
+              else colorTotals.set(key, { label: color, stock: product.stock });
+            }
+            const colors = canSumByColor && colorTotals.size > 0
+              ? [...colorTotals.values()].map(({ label, stock }) => `${label} ${stock}`).join(', ')
+              : group
+                  .map((product) => `${product.colors.join('/') || 'única'} ${product.stock}`)
+                  .join(', ');
             return `• ${base.name}: R$${Number(base.price).toFixed(2)}${pixInfo} | Cores/estoque: ${colors}${dimInfo}${desc}`;
           }
           const stockInfo = base.stock > 0 ? `${base.stock} em estoque` : '⚠️ SEM ESTOQUE';

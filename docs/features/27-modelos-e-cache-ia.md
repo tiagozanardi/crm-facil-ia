@@ -47,7 +47,7 @@ Nada de schema/migration foi alterado.
 
 ### 5. Pendências ou Próximos Passos
 - **Testes reais restantes com DeepSeek**: o diagnóstico já foi validado localmente e em produção; ainda faltam exercitar com a chave real a **memória do lead** (resumo/fatos em JSON) e a **importação de conversas** (extração/consolidação), conferindo JSON e efeito nos prompts.
-- **Roteiros de comunicação**: rodar os 16 originais + 14 novos (K/I/S) com o GPT-6 Luna para medir erro factual, adesão ao playbook/CTA, tamanho da resposta, latência e tokens reais. Os guardrails determinísticos de preço/estoque/Pix/link continuam pendentes — o modelo novo não substitui esses dados/regras.
+- **Roteiros de comunicação**: rodar os 16 originais + 14 novos (K/I/S) com o GPT-6 Luna para medir erro factual, adesão ao playbook/CTA, tamanho da resposta, latência e tokens reais. O guardrail determinístico de estoque/cores foi entregue na Fase 25 (doc 28); os de preço/Pix/link continuam pendentes — o modelo novo não substitui esses dados/regras.
 - **Observação de produção**: no teste do diagnóstico, a chamada retornou 200 com `deepseek-flash`, mas o DevLog do diagnóstico não apareceu na consulta seguinte (a gravação é `prisma.devLog.create(...).catch(...)` sem `await`; em serverless o write pode se perder). Os DevLogs do Playground persistiram. Avaliar aguardar a gravação ou usar `waitUntil`.
 - **Escalonar qualidade**: se o A/B mostrar falhas factuais persistentes, testar `gpt-6.1-terra` no atendimento e ajustar `OPENAI_REASONING_EFFORT`/cache; depois disso, decidir se vale manter.
 - **Classificação no DevLog**: avaliar adicionar `DEEPSEEK` ao enum `ServiceName` (e ao filtro da UI) para separar os provedores sem depender de `metadata.provider`.
