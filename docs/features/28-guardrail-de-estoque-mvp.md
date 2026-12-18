@@ -1,7 +1,7 @@
 # Feature Handoff: Guardrail determinístico de estoque e cores (MVP)
 - **Data**: 2026-12-17
 - **Agente / Plataforma**: DeepSeek Harness
-- **Status**: Concluído (local e testes); validação em produção aguarda o deploy do commit.
+- **Status**: Concluído — validado em produção (deploy `f4786ab`) e nos testes locais.
 
 ### 1. Objetivo da Feature
 Impedir que a resposta da IA ofereça estoque/cor inexistente ou quantidade acima do estoque real, sem depender só do prompt. O guardrail valida a resposta final contra o catálogo antes de gravar/enviar.
@@ -52,9 +52,9 @@ Sem migration/schema novo.
 - E2E de bloqueio: resposta final = fallback; lead e conversa `PAUSED` / `INTERVENCAO_HUMANA`; `DevLog WARN` e `AI_CALL` com `stockGuard.action = blocked`.
 - Varredura das 120 mensagens `AI` existentes no banco: depois dos ajustes, restaram 7 sinalizações, compatíveis com erros do catálogo atual (azul inexistente em Holanda/Bogotá, laranja esgotada, quantidade acima). Listas numeradas, “padrão ANAC” e quantidades de produtos diferentes na mesma frase não geraram mais falso positivo.
 - `tsc` do server, `tsc -b` e `npm run build` verdes.
+- **Produção (2026-12-18 UTC, deploy `f4786ab`)**: `/api/ai/generate` → 200, `gpt-6-luna`, 3.986 tokens, 1.333 ms; resposta “Temos 14 unidades em estoque.”; o DevLog `AI_CALL` persistiu com `stockGuard: { enabled: true, action: "pass", violations: [] }` (confirma o await no serverless). O log de teste foi removido.
 
 ### 6. Pendências ou Próximos Passos
-- **Validar em produção** após o deploy e registrar aqui.
 - **Estoque por cor dos acessórios**: Bolsa/Cadeado/Capa/Organizadores guardam várias cores numa linha com estoque total; hoje o guardrail só usa o total como teto. Para validar quantidade por cor nesses itens, precisa de uma linha/SKU por cor ou tabela de variantes (decisão de dados/UI).
 - **Dados duplicados**: a GrandBag continua com duas linhas `Preto` (6 + 8) no banco; prompt e guardrail somam, mas vale consolidar o cadastro.
 - **Cobertura de linguagem**: sinônimos de cor fora do dicionário, quantidades em formato não previsto e afirmações indiretas podem escapar. Próximo passo natural é structured output (ofertas estruturadas) se o MVP se mostrar insuficiente.
