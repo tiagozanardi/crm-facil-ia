@@ -35,6 +35,7 @@ Sem migration/schema novo.
 - **Fallback com handoff**: quando há `leadId`, a IA do lead/conversa é pausada pelo `interventionPauseHours` da loja e o estágio vai para `INTERVENCAO_HUMANA`. No Playground (sem lead) só aparece o fallback.
 - **Custo e observabilidade**: a chamada de reparo entra em `tokensIn/tokensOut`, cache e `costUsd` da resposta final; o `AI_CALL` tem `metadata.stockGuard` e há um `DevLog WARN` separado com as violações (sem texto do cliente).
 - **Kill switch**: `STOCK_GUARD_ENABLED=false` desliga o guardrail sem deploy. Os logs e o teste de falha aberta continuam existindo.
+- **DevLog confiável em serverless**: a gravação do `AI_CALL` em `generateAIReply` e em `generateDevDiagnosis` passou a ser **aguardada** (com `.catch(() => {})`). Antes, a promise solta se perdia em produção quando a função terminava; a WARN do guardrail já era aguardada. Falha de log continua sem derrubar a resposta.
 
 ### 4. Como Testar / Validar
 1. **Unitário**: `npm run test:stock-guardrail` — 16 testes (cores, quantidades, preços/dimensões/datas/listas, negação, prompt de reparo e o fluxo `enforceStockGuard`).

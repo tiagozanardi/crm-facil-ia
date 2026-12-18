@@ -338,8 +338,9 @@ export async function generateAIReply({
         }
       : { enabled: false };
 
-    // Log técnico assíncrono: nunca deve derrubar a resposta ao lojista.
-    prisma.devLog
+    // Log técnico aguardado (falha de log é engolida): em serverless, uma promise solta
+    // pode se perder quando a função termina antes do insert.
+    await prisma.devLog
       .create({
         data: {
           storeId: store.id,
@@ -525,7 +526,7 @@ Seja específico e curto (máximo 180 palavras). Se os dados não permitirem con
     cacheWriteTokens,
   });
 
-  prisma.devLog
+  await prisma.devLog
     .create({
       data: {
         storeId: input.storeId,
