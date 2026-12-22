@@ -536,8 +536,31 @@ async function runScenario(scenario) {
         });
         for (const reply of replies) log(`  ← ${reply.text.slice(0, 160)}`);
         if (replies.length === 0) {
+          const leadNow = await getCurrentLead();
+          if (leadNow?.aiStatus === 'PAUSED') {
+            result.status = 'ai_paused';
+            result.error = `IA pausada${
+              leadNow.pausedUntil ? ` até ${new Date(leadNow.pausedUntil).toLocaleString('pt-BR')}` : ''
+            } (intervenção humana/guardrail); cenário interrompido antes de enviar mais mensagens.`;
+            log('  ! IA pausada; interrompendo o cenário.');
+            break;
+          }
           result.status = 'timeout';
           log('  ! sem resposta da IA em 90s');
+        }
+
+        // Mesmo quando a IA responde (ex.: fallback do guardrail) e já pausa o lead,
+        // não continue enviando mensagens que ficariam sem resposta.
+        const leadAfterReply = await getCurrentLead();
+        if (leadAfterReply?.aiStatus === 'PAUSED') {
+          result.status = 'ai_paused';
+          result.error = `IA pausada${
+            leadAfterReply.pausedUntil
+              ? ` até ${new Date(leadAfterReply.pausedUntil).toLocaleString('pt-BR')}`
+              : ''
+          } (intervenção humana/guardrail); cenário interrompido.`;
+          log('  ! IA pausada após a resposta; interrompendo o cenário.');
+          break;
         }
         await sleep(BETWEEN_MESSAGES_MS);
       }

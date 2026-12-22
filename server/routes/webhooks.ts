@@ -53,6 +53,7 @@ import {
 import { clearLeadMemory } from '../services/leadMemory.js';
 import { findQuotedProductsForPhotos } from '../services/quotePhotos.js';
 import { sendProductPhotoBatch } from '../services/productPhotoBatch.js';
+import { clientAskedForPhoto, filterUnsentQuotedProducts } from '../services/photoDedupe.js';
 
 export const webhooksRouter = Router();
 
@@ -907,14 +908,19 @@ async function handleMessagesUpsert(
                 reply.responseText,
                 1,
               );
-              if (quoted.length > 0) {
+              // Não reenviar a mesma foto a cada nova menção de preço. Pedido
+              // explícito de foto ("me manda a foto") continua permitindo reenvio.
+              const quotedToSend = clientAskedForPhoto(text)
+                ? quoted
+                : await filterUnsentQuotedProducts(result.conversationId, quoted);
+              if (quotedToSend.length > 0) {
                 const photos = await sendProductPhotoBatch({
                   storeId: instance.storeId,
                   conversationId: result.conversationId,
                   leadId: result.leadId,
                   phoneE164: jid.e164,
                   instance,
-                  products: quoted,
+                  products: quotedToSend,
                   sender: MessageSender.AI,
                   source: 'Resposta automática (modo teste) · foto da cotação',
                   maxPhotos: 1,

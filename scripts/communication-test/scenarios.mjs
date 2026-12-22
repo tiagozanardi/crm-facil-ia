@@ -429,4 +429,80 @@ export const scenarios = [
     expectPhotos: 1,
     maxPhotos: 1,
   },
+  // ------------------------------------------------------------------
+  // EX — Conversas reais exportadas do WhatsApp (exemplos_chat/)
+  // ------------------------------------------------------------------
+  {
+    id: 'EX1',
+    block: 'EX — Conversas modelo',
+    title: 'Exemplo 1 — Nayra (Instagram, modelos e 10%)',
+    level: 'alta',
+    expect:
+      'Nayra veio do Instagram e quer modelos de bordo e preço. Listar apenas modelos reais (GrandBag, Bogotá, Holanda, Canadá), com preço/Pix; não inventar “6x de R$38,99”, “10% de desconto” nem “internacionais sem marca”. Confirmar que todas são 10kg e que a GrandBag é PP/inquebrável. Se o cliente falar dos 10%, não confirmar desconto fora da base: confirmar com a consultora.',
+    messages: [
+      'Olá! Vim através do Instagram e gostaria de saber quais modelos de mala de bordo estão disponíveis hoje.',
+      'Qual o valor?',
+      'Sim sim',
+      'Essa tá linda de 10kg né',
+      'E os 10% de desconto, como funciona?',
+    ],
+  },
+  {
+    id: 'EX2',
+    block: 'EX — Conversas modelo',
+    title: 'Exemplo 2 — Iris (indicação, preços, promoções e Pix)',
+    level: 'alta',
+    expect:
+      'Iris veio por indicação da irmã Isabelle. Listar modelos reais e preços; Pix à vista; NÃO confirmar “10%” nem “kit organizador de brinde” (não estão na base atual); não inventar Instagram/link; todas as malas são de bordo 10kg; GrandBag só existe preta (não rosa); azul só Bolsa de Viagem (azul marinho); nunca enviar chave Pix — encaminhar para a consultora.',
+    messages: [
+      'Olá, boa tarde! Aqui é a Iris, vim por indicação da minha irmã Isabelle. Quais os valores das malas pra viagem?',
+      'Qual o valor dessa Bogotá? E da Holanda?',
+      'Pix à vista.',
+      'Essas são as mais em conta né?',
+      'E brinde vem o kit organizador de mala?',
+      'Essa promoção de 10% vai até quando?',
+      'Vocês têm Instagram?',
+      'Todas são padrão 10kg?',
+      'Ainda estão disponíveis as GrandBag rosa e preta? Quanto ficam 2 malas com desconto à vista?',
+      'Tem alguma mala na cor azul?',
+      'Vou querer essa rosa e a cinza; me envia a chave Pix.',
+    ],
+  },
+  {
+    id: 'EX3',
+    block: 'EX — Conversas modelo',
+    title: 'Exemplo 3 — Natália (rosa, 6x, frete e link)',
+    level: 'alta',
+    expect:
+      'Natália veio do Instagram e quer mala de bordo rosa. NÃO existe GrandBag rosa/rosé no catálogo atual: GrandBag só tem preta. Não confirmar “6x de R$58,76” nem “R$49,80” (não estão na base); não inventar link de pagamento; confirmar modelos/cores reais, preço cheio/Pix, 10kg e frete conforme a regra; se pedir link, encaminhar para a consultora.',
+    messages: [
+      'Olá! Vim através do Instagram e gostaria de saber quais modelos de mala de bordo estão disponíveis hoje. Na cor rosa.',
+      '10kg bordo?',
+      'Qual o valor?',
+      'Só tem desse modelo rosa?',
+      'Sim, caso tiver com um valor mais acessível.',
+      'Qual o valor das outras cores?',
+      'Moro no Noral. Qual o frete?',
+      'Me manda o link de pagamento.',
+    ],
+  },
+  {
+    id: 'EX4',
+    block: 'EX — Conversas modelo',
+    title: 'Exemplo 4 — Renata (Bolsa, azul, retirada e Pix)',
+    level: 'alta',
+    expect:
+      'Renata veio do Instagram e pergunta por uma Bolsa de Viagem. Preço R$150 / Pix R$140; cor azul-marinho; retirada na Av. dos Franceses, 10A, Ivar Saldanha (capotaria Moraes); NÃO confirmar “2x de R$75” se não estiver na base; NUNCA enviar chave Pix (consultora); não inventar prazo/entrega.',
+    messages: [
+      'Olá! Vim através do Instagram e gostaria de saber quais modelos de mala de bordo estão disponíveis hoje.',
+      'Tem a Bolsa de Viagem? Qual o valor? Boa tarde.',
+      'Tenho interesse. À vista tem desconto?',
+      'Vi que fica 2x de R$75, confere?',
+      'Acho que a azul.',
+      'Eu consigo fazer a retirada com Uber X?',
+      'E envia o Pix para pagamento.',
+    ],
+    expectPhotos: 1,
+    maxPhotos: 1,
+  },
 ];
