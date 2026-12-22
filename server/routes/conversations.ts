@@ -21,6 +21,8 @@ import { deliverOutboundMessage, type OutboundDelivery } from '../services/whats
 import { getProductMedia, MAX_PROPOSAL_PHOTOS } from '../services/productMedia.js';
 import { sendProductPhotoBatch } from '../services/productPhotoBatch.js';
 import { findQuotedProductsForPhotos } from '../services/quotePhotos.js';
+import { splitHumanMessages } from '../services/humanize.js';
+import { clientAskedForPhoto, filterUnsentQuotedProducts } from '../services/photoDedupe.js';
 import {
   assertApiKeyConfigured,
   generateAIReply,
@@ -370,21 +372,44 @@ conversationsRouter.post('/:leadId/ai-reply', async (req, res) => {
     ]);
     const willTrySend = isEvolutionEnabled() && Boolean(lead?.phoneE164);
 
+    const parts = splitHumanMessages(result.response);
     const now = new Date();
-    const created = await prisma.message.create({
-      data: {
-        conversationId: conversation.id,
-        sender: MessageSender.AI,
-        text: result.response,
-        read: true,
-        delivered: !willTrySend,
-        ...(willTrySend ? { status: MessageStatus.PENDING } : {}),
-      },
-    });
+    const createdMessages = [];
+    const deliveries: OutboundDelivery[] = [];
+
+    for (const part of parts) {
+      const created = await prisma.message.create({
+        data: {
+          conversationId: conversation.id,
+          sender: MessageSender.AI,
+          text: part,
+          read: true,
+          delivered: !willTrySend,
+          ...(willTrySend ? { status: MessageStatus.PENDING } : {}),
+        },
+      });
+      createdMessages.push(created);
+
+      if (willTrySend) {
+        deliveries.push(
+          await deliverOutboundMessage({
+            storeId: store.id,
+            instance,
+            messageId: created.id,
+            phoneE164: lead?.phoneE164 ?? null,
+            text: part,
+            source: 'Resposta da IA no chat',
+          }),
+        );
+      }
+    }
+
+    const firstCreated = createdMessages[0];
+    const lastPart = parts[parts.length - 1] ?? result.response;
 
     await prisma.conversation.update({
       where: { id: conversation.id, storeId: store.id },
-      data: { lastMessage: result.response, lastMessageAt: now },
+      data: { lastMessage: lastPart, lastMessageAt: now },
     });
     await prisma.lead.update({
       where: { id: leadId, storeId: store.id },
@@ -393,14 +418,7 @@ conversationsRouter.post('/:leadId/ai-reply', async (req, res) => {
 
     let delivery: OutboundDelivery | undefined;
     if (willTrySend) {
-      delivery = await deliverOutboundMessage({
-        storeId: store.id,
-        instance,
-        messageId: created.id,
-        phoneE164: lead?.phoneE164 ?? null,
-        text: result.response,
-        source: 'Resposta da IA no chat',
-      });
+      delivery = deliveries[0];
     } else if (isEvolutionEnabled()) {
       delivery = { attempted: false, status: 'SKIPPED', reason: 'no-phone' };
     }
@@ -412,15 +430,18 @@ conversationsRouter.post('/:leadId/ai-reply', async (req, res) => {
       result.response,
       MAX_PROPOSAL_PHOTOS,
     );
+    const quotedToSend = clientAskedForPhoto(userMessage)
+      ? quotedProducts
+      : await filterUnsentQuotedProducts(conversation.id, quotedProducts);
     const photoBatch =
-      quotedProducts.length > 0
+      quotedToSend.length > 0
         ? await sendProductPhotoBatch({
             storeId: store.id,
             conversationId: conversation.id,
             leadId,
             phoneE164: lead?.phoneE164 ?? null,
             instance,
-            products: quotedProducts,
+            products: quotedToSend,
             sender: MessageSender.AI,
             source: 'Resposta da IA no chat · cotação',
             maxPhotos: MAX_PROPOSAL_PHOTOS,
@@ -428,12 +449,13 @@ conversationsRouter.post('/:leadId/ai-reply', async (req, res) => {
           })
         : { messages: [], deliveries: [] };
 
-    const stored = await prisma.message.findUnique({ where: { id: created.id } });
+    const stored = await prisma.message.findUnique({ where: { id: firstCreated.id } });
 
     res.status(201).json({
       response: result.response,
       persisted: true,
-      message: formatMessage(stored ?? created),
+      message: formatMessage(stored ?? firstCreated),
+      messages: createdMessages.map(formatMessage),
       mediaMessages: photoBatch.messages.map(formatMessage),
       model: result.model,
       tokensUsed: result.tokensUsed,

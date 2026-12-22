@@ -36,6 +36,7 @@ import {
 } from './evolution.js';
 import { resumeAIForLead } from './leadState.js';
 import { getTestModeConfig, isTestModeNumber } from './testMode.js';
+import { splitHumanMessages } from './humanize.js';
 
 /** Limite de texto aceito pelo WhatsApp (o modelo já responde muito abaixo disso). */
 const MAX_MESSAGE_TEXT = 4_000;
@@ -578,23 +579,53 @@ export async function maybeAutoReplyToTestNumber(
     );
   }
 
-  // 10) Grava PENDING **antes** de enviar: o eco do `fromMe` pode chegar antes do `sendText`.
+  // 10) Humaniza a resposta: quebra por frase/emoji em balões separados.
+  // Cada balão é uma Message própria (o chat/CRM e o feedback veem um por um).
+  const parts = splitHumanMessages(text);
   const now = new Date();
-  const created = await prisma.message.create({
-    data: {
-      conversationId: input.conversationId,
-      sender: MessageSender.AI,
-      text,
-      status: MessageStatus.PENDING,
-      delivered: false,
-      read: true,
-    },
-  });
+  const createdIds: string[] = [];
+  const deliveries: Awaited<ReturnType<typeof deliverOutboundMessage>>[] = [];
+  let sentCount = 0;
+  let firstFailureReason: string | null = null;
 
+  for (const part of parts) {
+    // Grava PENDING **antes** de enviar: o eco do `fromMe` pode chegar antes do `sendText`.
+    const created = await prisma.message.create({
+      data: {
+        conversationId: input.conversationId,
+        sender: MessageSender.AI,
+        text: part,
+        status: MessageStatus.PENDING,
+        delivered: false,
+        read: true,
+      },
+    });
+    createdIds.push(created.id);
+
+    const delivery = await deliverOutboundMessage({
+      storeId: input.storeId,
+      instance,
+      messageId: created.id,
+      phoneE164: input.phoneE164,
+      text: part,
+      source: 'Resposta automática (modo teste)',
+      verifiedConnection: true,
+    });
+    deliveries.push(delivery);
+    if (delivery.status === 'SENT') sentCount += 1;
+    else if (!firstFailureReason) {
+      firstFailureReason = delivery.reason ?? (delivery.status === 'FAILED' ? 'send-failed' : 'send-skipped');
+    }
+
+    // Pequeno intervalo entre balões; deixa o envio mais natural no WhatsApp.
+    if (parts.length > 1) await sleep(250);
+  }
+
+  const lastPart = parts[parts.length - 1] ?? text;
   await prisma.$transaction([
     prisma.conversation.update({
       where: { id: input.conversationId },
-      data: { lastMessage: text, lastMessageAt: now },
+      data: { lastMessage: lastPart, lastMessageAt: now },
     }),
     prisma.lead.update({
       where: { id: input.leadId },
@@ -602,42 +633,38 @@ export async function maybeAutoReplyToTestNumber(
     }),
   ]);
 
-  // 11) Envio real.
-  const delivery = await deliverOutboundMessage({
-    storeId: input.storeId,
-    instance,
-    messageId: created.id,
-    phoneE164: input.phoneE164,
-    text,
-    source: 'Resposta automática (modo teste)',
-    verifiedConnection: true,
-  });
+  const firstMessageId = createdIds[0];
 
-  if (delivery.status === 'SENT') {
+  // 11) Resultado. Se pelo menos um balão saiu, a resposta foi entregue.
+  if (sentCount > 0) {
     return finish(
       {
         attempted: true,
         sent: true,
-        messageId: created.id,
+        messageId: firstMessageId,
         tokensUsed: generated.tokensUsed,
         responseText: text,
+        ...(sentCount < parts.length ? { skippedReason: 'partial-send' } : {}),
       },
       'INFO',
-      `Modo teste · IA respondeu automaticamente para ${maskPhone(input.phoneE164)}.`,
+      `Modo teste · IA respondeu automaticamente para ${maskPhone(input.phoneE164)}${
+        parts.length > 1 ? ` (${parts.length} balões)` : ''
+      }.`,
     );
   }
 
+  const attempted = deliveries.some((delivery) => delivery.attempted);
   return finish(
     {
-      attempted: delivery.attempted,
+      attempted,
       sent: false,
-      skippedReason: delivery.reason ?? 'send-failed',
-      messageId: created.id,
+      skippedReason: firstFailureReason ?? 'send-failed',
+      messageId: firstMessageId,
       tokensUsed: generated.tokensUsed,
     },
-    delivery.attempted ? 'ERROR' : 'WARN',
-    delivery.attempted
-      ? `Modo teste · falha ao enviar a resposta automática para ${maskPhone(input.phoneE164)} (${delivery.reason}).`
-      : `Modo teste · resposta gerada mas não enviada para ${maskPhone(input.phoneE164)} (${delivery.reason}).`,
+    attempted ? 'ERROR' : 'WARN',
+    attempted
+      ? `Modo teste · falha ao enviar a resposta automática para ${maskPhone(input.phoneE164)} (${firstFailureReason}).`
+      : `Modo teste · resposta gerada mas não enviada para ${maskPhone(input.phoneE164)} (${firstFailureReason}).`,
   );
 }

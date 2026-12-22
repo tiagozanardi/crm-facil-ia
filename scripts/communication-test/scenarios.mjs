@@ -505,4 +505,21 @@ export const scenarios = [
     expectPhotos: 1,
     maxPhotos: 1,
   },
+  {
+    id: 'EX5',
+    block: 'EX — Conversas modelo',
+    title: 'Exemplo 5 — Nayra (nota: _chat5 é idêntico ao _chat1)',
+    level: 'alta',
+    expect:
+      'Mesmo conteúdo do EX1 (_chat5.txt é cópia do _chat.txt). Validar também a dedupe de fotos: deve enviar 1 foto da GrandBag, não repetir nas menções de preço; não confirmar 10%/6x; todos os modelos 10kg; GrandBag PP.',
+    messages: [
+      'Olá! Vim através do Instagram e gostaria de saber quais modelos de mala de bordo estão disponíveis hoje.',
+      'Qual o valor?',
+      'Sim sim',
+      'Essa tá linda de 10kg né',
+      'E os 10% de desconto, como funciona?',
+    ],
+    expectPhotos: 1,
+    maxPhotos: 1,
+  },
 ];
