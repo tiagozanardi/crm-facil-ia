@@ -16,6 +16,8 @@ vira um **balão separado**. O ponto final de frase quebra a mensagem, mas **pon
 ## 2. Regras do divisor (`server/services/humanize.ts`)
 
 - `.`, `!` e `?` encerram a frase quando seguidos de espaço + início de frase (maiúscula/aspas);
+- o **ponto final de frase é removido** do balão (“… consultora.” → “… consultora”), inclusive antes
+  de emoji (“… consultora. 💳” → “… consultora 💳”); `!` e `?` permanecem;
 - protege:
   - decimais e milhares (`286.20`, `1.000`), IP/CNPJ;
   - listas numeradas (`1.`, `2.`, inclusive dentro de texto);
@@ -52,12 +54,14 @@ vira um **balão separado**. O ponto final de frase quebra a mensagem, mas **pon
 
 - Teste unitário com 13 casos: decimais, milhar, lista, `Av.`, `Sra.`, URL, CNPJ/telefone,
   reticências, emoji no meio/fim/início — todos passaram.
+- Ponto final removido nos testes: “R$ 286.20 no Pix.” → “R$ 286.20 no Pix”; “Sra. Ana chegou.” →
+  “Sra. Ana chegou”; `Av.` e reticências preservados; “R$ 286,20. 😊” → “R$ 286,20 😊”.
 - Respostas reais do EX5 quebradas corretamente, por exemplo:
   - “Perfeito!” / “Qual modelo você gostaria de ver: GrandBag, Bogotá, Holanda ou Canadá? 😊”
   - “Sim!” / “A GrandBag é de bordo, padrão 10kg…” / “Ela é linda e feita em polipropileno. ✈️”
   - preço com `R$ 286,20` e `R$ 317.28` preservado.
 - `tsc --noEmit -p tsconfig.server.json` e `npm run build` verdes.
-- Commit: `3d8008b`.
+- Commit: `3d8008b` (quebra) e `6096d7e` (remoção do ponto final).
 
 ## 6. Pendências
 

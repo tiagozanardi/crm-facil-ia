@@ -277,6 +277,8 @@ Registro curto do que foi feito, para o próximo agente auditar sem precisar de 
 
 48. **Mensagens humanizadas (2026-12-22)**: `server/services/humanize.ts` quebra respostas da IA em balões por ponto final/`!`/`?` e por emoji, protegendo decimais (`286.20`), milhares, listas numeradas, abreviações (`Av.`, `Sra.`), URLs, CNPJ/IP; emoji fica no fim do balão anterior; máximo 6 balões. Aplicado no auto-reply (`maybeAutoReplyToTestNumber`, uma `Message` por balão, 250 ms entre elas, texto completo ainda usado para foto) e no botão “Responder com IA” (`/ai-reply`, retorna `messages`). Mensagens manuais do atendente não são quebradas. Teste unitário 13/13 e respostas reais do EX5 quebradas corretamente; `tsc`/build verdes. Commit `3d8008b`. Pendente: rodada real após o deploy e avaliar ritmo/quantidade de balões. Detalhes em `docs/features/27-humanizacao-mensagens.md`.
 
+49. **Refinamento da humanização — ponto final (2026-12-22)**: resposta da IA não usa mais ponto final de frase no WhatsApp; o divisor remove o `.` final de cada balão (inclusive antes de emoji: “consultora. 💳” → “consultora 💳”), mantendo `!`/`?`, decimais (`286.20`), milhares (`1.000`), reticências e abreviações (`Av.`, `Sra.`). Testes unitários e respostas reais do EX5 validados; `tsc`/build verdes. Commit `6096d7e`. Detalhes em `docs/features/27-humanizacao-mensagens.md`.
+
 ---
 
 ## 9. Checklist de migração: Vercel → ambiente real (domínio próprio)
