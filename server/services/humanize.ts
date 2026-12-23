@@ -47,6 +47,7 @@ const ABBREVIATIONS = new Set([
 const EMOJI_PATTERN = String.raw`(?:\p{Regional_Indicator}{2}|(?:[\p{Extended_Pictographic}\p{Emoji_Presentation}])(?:[\uFE0F\uFE0E]|[\u{1F3FB}-\u{1F3FF}])?(?:\u200D[\p{Extended_Pictographic}](?:[\uFE0F\uFE0E]|[\u{1F3FB}-\u{1F3FF}])?)*|[0-9]\uFE0F?\u20E3)`;
 const EMOJI_SEQUENCE = new RegExp(EMOJI_PATTERN, 'gu');
 const EMOJI_AT = new RegExp(`^(?:${EMOJI_PATTERN})`, 'u');
+const EMOJI_TAIL = new RegExp(`(\\s*(?:${EMOJI_PATTERN})+)$`, 'u');
 
 const SENTENCE_START = /^[\p{Lu}"“'‘]/u;
 const PUNCTUATION_AFTER_EMOJI = /^[.,;:!?)\]}»”’]/;
@@ -109,6 +110,49 @@ function collectEmojiBoundaries(text: string, boundaries: Set<number>): void {
   }
 }
 
+function shouldKeepFinalDot(beforeDot: string): boolean {
+  const trimmed = beforeDot.trimEnd();
+  // reticências: mantém os três pontos
+  if (trimmed.endsWith('..')) return true;
+  const word = WORD_BEFORE_DOT.exec(trimmed)?.[1] ?? '';
+  if (!word) return false;
+  const lower = word.toLowerCase();
+  if (ABBREVIATIONS.has(lower)) return true;
+  // inicial de nome: "J."
+  if (/^[a-zà-ÿ]$/.test(lower) && /[A-ZÀ-Ý]/.test(word)) return true;
+  return false;
+}
+
+/**
+ * Humano no WhatsApp não fecha frase com ponto. Remove o ponto final de frase,
+ * inclusive quando ele vem antes de um emoji ("... consultora. 💳" → "... consultora 💳").
+ * Mantém ponto decimal/milhar, reticências e abreviações (Av., Sra., etc.).
+ */
+export function stripSentenceFinalPeriod(text: string): string {
+  let result = String(text ?? '').trim();
+  if (!result) return result;
+
+  const emojiTail = EMOJI_TAIL.exec(result);
+  if (emojiTail) {
+    const before = result.slice(0, emojiTail.index).trimEnd();
+    const tail = emojiTail[1];
+    if (before.endsWith('.') && !shouldKeepFinalDot(before.slice(0, -1))) {
+      result = `${before.slice(0, -1).trimEnd()}${tail}`;
+    } else {
+      result = `${before}${tail}`;
+    }
+  }
+
+  // Caso o ponto venha antes de aspas/fechamento: "Tudo bem."
+  const finalQuoteDot = /(\.)(["'”’\])}]*)$/u.exec(result);
+  if (finalQuoteDot) {
+    const before = result.slice(0, finalQuoteDot.index);
+    if (!shouldKeepFinalDot(before)) result = `${before}${finalQuoteDot[2]}`;
+  }
+
+  return result.trim();
+}
+
 export function splitHumanMessages(text: string, maxParts = MAX_HUMAN_PARTS): string[] {
   const clean = String(text ?? '').replace(/\r\n/g, '\n').trim();
   if (!clean) return [];
@@ -121,23 +165,23 @@ export function splitHumanMessages(text: string, maxParts = MAX_HUMAN_PARTS): st
   collectEmojiBoundaries(clean, boundaries);
 
   const sorted = [...boundaries].filter((index) => index > 0 && index < clean.length).sort((a, b) => a - b);
-  if (sorted.length === 0) return [clean];
+  if (sorted.length === 0) return [stripSentenceFinalPeriod(clean)];
 
   const parts: string[] = [];
   let start = 0;
   for (const boundary of sorted) {
-    const part = clean.slice(start, boundary).trim();
+    const part = stripSentenceFinalPeriod(clean.slice(start, boundary));
     if (part) parts.push(part);
     start = boundary;
   }
-  const tail = clean.slice(start).trim();
+  const tail = stripSentenceFinalPeriod(clean.slice(start));
   if (tail) parts.push(tail);
 
-  if (parts.length === 0) return [clean];
+  if (parts.length === 0) return [stripSentenceFinalPeriod(clean)];
   if (parts.length > maxParts) {
     const head = parts.slice(0, maxParts - 1);
     const rest = parts.slice(maxParts - 1).join(' ');
-    return [...head, rest];
+    return [...head, stripSentenceFinalPeriod(rest)];
   }
   return parts;
 }
