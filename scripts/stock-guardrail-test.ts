@@ -107,6 +107,10 @@ await test('resposta correta com cores e quantidades passa', () => {
   noViolations('cor inexistente negada', 'A Holanda azul não está disponível.');
   noViolations('sem cor, produto com estoque', 'Temos a Holanda disponível.');
   noViolations('negação de quantidade maior que estoque', 'Não temos 3 Bogotá pretas, temos só 1.');
+noViolations(
+  'quantidade pedida ≠ estoque prometido',
+  'Das 3 Bogotá pretas, temos apenas 1 disponível.',
+);
   noViolations('número de modelo/dimensão', 'A mala 10kg laranja é ótima.');
   noViolations('quantidades de produtos diferentes na mesma frase', 'Temos 1 mala de bordo 10kg Bogotá preta disponível e 2 malas de bordo 10kg Holanda, mas não temos a cor azul.');
   noViolations('lista numerada não é quantidade', 'Temos: 1. GrandBag - Preto 2. Bogotá - Preto e Café 3. Holanda - Laranja, Preto e Prata 4. Capa - Azul.');

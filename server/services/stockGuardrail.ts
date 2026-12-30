@@ -590,6 +590,34 @@ function sentenceForPosition(sentences: Range[], position: number): Range | null
   );
 }
 
+/**
+ * "Das 3 Bogotá pretas, temos apenas 1 disponível" é uma resposta CORRETA: o 3 é a
+ * quantidade pedida, não uma promessa de estoque. Só ignoramos a checagem de quantidade
+ * quando há, na mesma frase, (a) contexto de pedido imediatamente antes do número e
+ * (b) uma afirmação explícita do estoque real ("temos apenas 1", "só temos 1"...).
+ * "Temos 3 Bogotá pretas" continua sendo violação.
+ */
+function isRequestQuantityWithActualStock(
+  text: string,
+  sentences: Range[],
+  token: Range,
+  availableStock: number,
+): boolean {
+  const sentence = sentenceForPosition(sentences, token.start);
+  if (!sentence) return false;
+  const before = text.slice(Math.max(sentence.start, token.start - 40), token.start);
+  const hasRequestContext = /\b(?:das?|dos?|as?|os?|pediu|quer(?:ia)?|para|quero)\s*$/i.test(
+    before,
+  );
+  if (!hasRequestContext) return false;
+  const sentenceText = text.slice(sentence.start, sentence.end);
+  const stockStatement = new RegExp(
+    `\\b(?:temos|temos\\s+apenas|temos\\s+somente|s[oó]\\s+temos|somente\\s+temos|apenas\\s+temos)\\s+(?:apenas\\s+|somente\\s+|s[oó]\\s+)?${availableStock}\\b`,
+    'i',
+  );
+  return stockStatement.test(sentenceText);
+}
+
 function clauseForPosition(clauses: Clause[], position: number): Clause | null {
   return clauses.find((clause) => position >= clause.start && position < clause.end) ?? null;
 }
@@ -943,6 +971,7 @@ export function checkStockClaims(
     }
 
     if (token.value > group.totalStock) {
+      if (isRequestQuantityWithActualStock(text, sentences, token, group.totalStock)) continue;
       addViolation({
         type: 'quantity_exceeds_stock',
         productKey: group.key,
@@ -1004,6 +1033,7 @@ export function checkStockClaims(
       const tokenClause = clauseForPosition(clauses, token.start);
       if (tokenClause?.negative) continue;
       if (token.value <= stockLimit) continue;
+      if (isRequestQuantityWithActualStock(text, sentences, token, stockLimit)) continue;
       addViolation({
         type: 'quantity_exceeds_stock',
         productKey: product.group.key,
