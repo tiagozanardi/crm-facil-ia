@@ -156,12 +156,20 @@ export async function createWhatsAppWeb() {
    * se não conseguir ler, lança erro e nenhuma mensagem é enviada.
    */
   async function currentChatPhone() {
-    const opened = await evaluate(`(() => {
-      const button = document.querySelector('[data-testid="conversation-info-header-button"]');
-      if (!button) return false;
-      button.click();
-      return true;
-    })()`);
+    // O painel pode já estar aberto (ex.: quando o usuário abriu "Dados do contato").
+    // Nesse caso o botão do cabeçalho fica oculto; não podemos exigir o clique nele.
+    const panelAlreadyOpen = await evaluate(
+      `Boolean(document.body.innerText && document.body.innerText.includes('Dados do contato'))`,
+    );
+    let opened = panelAlreadyOpen;
+    if (!opened) {
+      opened = await evaluate(`(() => {
+        const button = document.querySelector('[data-testid="conversation-info-header-button"]');
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+    }
     if (!opened) throw new Error('Não achei o botão de informações do contato; envio bloqueado.');
 
     await sleep(700);
