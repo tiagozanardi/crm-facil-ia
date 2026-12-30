@@ -175,9 +175,17 @@ export async function createWhatsAppWeb() {
     await sleep(700);
     let raw = null;
     try {
+      // Lê o telefone DENTRO do painel "Dados do contato" — não do body inteiro.
+      // O body pode conter o telefone de uma conversa da lista (ex.: "Priscila Uber")
+      // antes do contato ativo, o que causava falso bloqueio.
       raw = await evaluate(`(() => {
-        const text = document.body.innerText || '';
-        const match = text.match(/\\+55\\s*\\d{2}\\s*\\d{4,5}-?\\d{4}/);
+        const phoneRe = /\\+55\\s*\\d{2}\\s*\\d{4,5}-?\\d{4}/;
+        const candidates = [...document.querySelectorAll('div,section,aside')]
+          .map((element) => element.innerText || '')
+          .filter((text) => text.includes('Dados do contato') && phoneRe.test(text))
+          .sort((a, b) => a.length - b.length);
+        const panelText = candidates[0] || '';
+        const match = panelText.match(phoneRe);
         return match ? match[0] : null;
       })()`);
     } finally {
