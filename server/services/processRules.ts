@@ -881,7 +881,7 @@ function buildPromptBlock(input: {
     const config = input.stockConfig;
     lines.push('### Estoque curto — oferecer alternativas');
     lines.push(
-      `Quando o cliente pedir produto/cor/quantidade indisponível, informe o que realmente existe e ofereça até ${config.maxAlternatives} alternativa(s) próxima(s) com estoque. Nunca ofereça item esgotado.`,
+      `Quando o cliente pedir produto/cor/quantidade indisponível, informe o que realmente existe e ofereça até ${config.maxAlternatives} alternativa(s) próxima(s) com estoque. Nunca ofereça item esgotado. NUNCA repita a quantidade pedida como se fosse estoque: use o estoque real informado abaixo.`,
     );
     for (const plan of input.stockPlans) {
       const requestedColor = plan.request.colorLabel
@@ -996,6 +996,53 @@ function responseMentionsAlternative(response: string, alternative: AlternativeO
     (variant) => variant && normalized.includes(` ${variant} `),
   );
   return hasGroup && hasColor;
+}
+
+function friendlyGroupName(name: string): string {
+  return name
+    .replace(/^Mala de Bordo 10kg\s+/i, '')
+    .replace(/\s+RedTec\s*\(ABS\)/i, '')
+    .replace(/\s+\(Polipropileno\)/i, '')
+    .trim();
+}
+
+/**
+ * Resposta factual de último recurso quando o modelo viola o estoque mesmo com
+ * o bloco de processo no prompt. Usa apenas fatos do motor (não chama a IA) para
+ * não entregar o fallback genérico nem perder as alternativas.
+ */
+export function buildProcessFallback(context: ProcessContext): string | null {
+  if (!context.stockConfig || context.stockPlans.length === 0) return null;
+  const sentences: string[] = [];
+  for (const plan of context.stockPlans) {
+    const name = friendlyGroupName(plan.request.groupName);
+    const color = plan.request.colorLabel ? ` na cor ${plan.request.colorLabel}` : '';
+    if (plan.reason === 'unavailable_color') {
+      sentences.push(`Não temos ${name}${color}`);
+    } else {
+      const quantity = plan.availableStock;
+      const suffix = quantity === 1 ? '' : ' disponíveis';
+      sentences.push(
+        context.stockConfig.showQuantity
+          ? `Temos ${quantity} ${name}${color}${suffix}`
+          : `Temos ${name}${color}`,
+      );
+    }
+    if (plan.alternatives.length > 0) {
+      const offers = plan.alternatives
+        .slice(0, 2)
+        .map((alternative) => {
+          const alternativeName = friendlyGroupName(alternative.groupName);
+          return `${context.stockConfig?.showQuantity ? `${alternative.suggestedQuantity} ` : ''}${alternativeName} em ${alternative.colorLabel}`;
+        })
+        .join(' e ');
+      sentences.push(`Também temos ${offers}`);
+    }
+  }
+  if (sentences.length === 0) return null;
+  let text = sentences.join('. ');
+  if (context.stockConfig.askPreference) text += '. Quer que eu te mostre?';
+  return text;
 }
 
 function formatGuardAlternative(alternative: AlternativeOffer, request: ParsedRequest, showQuantity: boolean): string {

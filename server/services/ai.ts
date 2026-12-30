@@ -17,6 +17,7 @@ import { buildStockIndex, enforceStockGuard, type StockGuardResult } from './sto
 import {
   applyProcessGuard,
   buildProcessContext,
+  buildProcessFallback,
   type ProcessContext,
 } from './processRules.js';
 import { pauseAIForLead } from './leadState.js';
@@ -303,6 +304,7 @@ export async function generateAIReply({
     let stockGuardResult: StockGuardResult | null = null;
     let stockGuardPaused = false;
     let stockGuardPauseError: string | null = null;
+    let processFallbackUsed = false;
 
     if (STOCK_GUARD_ENABLED) {
       stockGuardResult = await enforceStockGuard({
@@ -324,7 +326,27 @@ export async function generateAIReply({
       });
       responseText = stockGuardResult.text;
 
-      if (stockGuardResult.action === 'blocked' && leadId) {
+      // Se o guard bloqueou por causa de um pedido que o motor de processo já
+      // conhece, responde com os fatos/alternativas do motor em vez do fallback
+      // genérico — e não pausa a IA (a resposta entregue é determinística e segura).
+      if (stockGuardResult.action === 'blocked' && processContext.stockPlans.length > 0) {
+        const matchesStockPlan = stockGuardResult.violations.some((violation) =>
+          processContext.stockPlans.some(
+            (plan) =>
+              Boolean(violation.productName) &&
+              violation.productName === plan.request.groupName,
+          ),
+        );
+        if (matchesStockPlan) {
+          const fallback = buildProcessFallback(processContext);
+          if (fallback) {
+            responseText = fallback;
+            processFallbackUsed = true;
+          }
+        }
+      }
+
+      if (stockGuardResult.action === 'blocked' && leadId && !processFallbackUsed) {
         try {
           await pauseAIForLead(store.id, leadId, store.interventionPauseHours);
           stockGuardPaused = true;
@@ -355,6 +377,7 @@ export async function generateAIReply({
           guardError: stockGuardResult?.guardError ?? null,
           pausedLead: stockGuardPaused,
           pauseError: stockGuardPauseError,
+          processFallbackUsed,
         }
       : { enabled: false };
 
@@ -394,6 +417,7 @@ export async function generateAIReply({
               active: processContext.activeRules.map((rule) => rule.type),
               stockPlans: processContext.stockPlans.length,
               guardAppended: processGuardAppended,
+              fallbackUsed: processFallbackUsed,
               campaign: Boolean(processContext.campaign),
             } as unknown as Prisma.InputJsonValue,
             stockGuard: stockGuardMetadata as unknown as Prisma.InputJsonValue,
