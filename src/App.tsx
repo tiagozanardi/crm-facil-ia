@@ -12,7 +12,7 @@ import { KanbanView } from './views/KanbanView';
 import { ChatView } from './views/ChatView';
 import { ProductsView } from './views/ProductsView';
 import { AILanguageView } from './views/AILanguageView';
-import { AILearningsView } from './views/AILearningsView';
+import { AIKnowledgeHubView } from './views/AIKnowledgeHubView';
 import { FollowUpView } from './views/FollowUpView';
 import { PostSaleView } from './views/PostSaleView';
 import { SettingsView } from './views/SettingsView';
@@ -71,7 +71,7 @@ const MainContent: React.FC = () => {
       case 'ai_config':
         return canAdmin ? <AILanguageView /> : <DashboardView />;
       case 'ai_learnings':
-        return canAdmin ? <AILearningsView /> : <DashboardView />;
+        return canAdmin ? <AIKnowledgeHubView /> : <DashboardView />;
       case 'team':
         return canAdmin ? <TeamView /> : <DashboardView />;
       case 'follow_up':

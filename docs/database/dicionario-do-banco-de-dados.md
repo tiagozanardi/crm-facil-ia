@@ -29,7 +29,7 @@ São **15 tabelas** agrupadas em 5 domínios:
 | **Tenant & pessoas** | `stores`, `users` | Identidade da loja (cores, logo, WhatsApp) e atendentes |
 | **Catálogo** | `products` | Malas, mochilas e acessórios com preço, Pix, estoque e medidas ANAC |
 | **Atendimento** | `leads`, `conversations`, `messages`, `whatsapp_instances` | Funil de vendas, inbox do WhatsApp, histórico de mensagens e a instância conectada |
-| **Inteligência** | `ai_configs`, `ai_knowledge`, `lead_memories`, `ai_learnings`, `knowledge_imports`, `quick_replies` | Como a IA fala, o que ela aprendeu, a memória de cada lead, o playbook da loja e os atalhos do atendente |
+| **Inteligência** | `ai_configs`, `ai_knowledge`, `lead_memories`, `ai_learnings`, `ai_process_rules`, `knowledge_imports`, `quick_replies` | Como a IA fala, o que ela aprendeu, a memória de cada lead, o playbook da loja, as regras de processo e os atalhos do atendente |
 | **Operação** | `follow_up_campaigns`, `dev_logs` | Campanhas de follow-up e trilha técnica (tokens, erros, diagnóstico) |
 
 **Como o código acessa:** o backend Express (`server/`) usa o Prisma Client (`server/db.ts`, singleton). O frontend **nunca** fala com o banco direto — sempre pela API `/api/*`.
@@ -580,9 +580,42 @@ Legenda das colunas: **Nulo?** = aceita `NULL`. **Padrão** = valor aplicado pel
 
 ---
 
+### 5.11.5 `ai_process_rules` — regras de processo configuráveis (Opção B)
+
+**Para que serve:** guardar regras de **processo** (diferente de `ai_learnings`, que é comunicação):
+alternativas quando falta estoque, política de desconto e campanhas. O backend avalia as regras
+antes da IA e injeta os fatos no prompt; a IA só redige. O lojista configura pela aba
+**Regras de atendimento** (Aprendizados da IA), sem editar prompt.
+
+| Coluna | Tipo | Obrigatória | Default | Observação |
+|---|---|---|---|---|
+| `id` | text | sim | cuid | PK |
+| `storeId` | text | sim | — | FK → `stores.id` (CASCADE) |
+| `type` | enum `ProcessRuleType` | sim | — | `STOCK_ALTERNATIVES`, `DISCOUNT_POLICY`, `CAMPAIGN` |
+| `name` | text | sim | — | Nome exibido na lista |
+| `description` | text | não | null | Explicação para a equipe |
+| `enabled` | boolean | sim | `true` | Pausar/ativar sem apagar |
+| `priority` | integer | sim | `100` | Menor número = aplicado primeiro; na v1 é usada a regra ativa de menor prioridade por tipo |
+| `config` | jsonb | sim | — | Configuração por tipo (ver abaixo) |
+| `createdAt` / `updatedAt` | timestamp | — | now/Prisma | Auditoria básica |
+
+**Config por tipo:** `STOCK_ALTERNATIVES` (`maxAlternatives`, `priority[]`, `maxPriceDeltaPercent`,
+`showQuantity`, `askPreference`); `DISCOUNT_POLICY` (`maxExtraDiscountPercent`, `paymentMethods[]`,
+`routeToConsultant`); `CAMPAIGN` (`minQuantity`, `triggerCategory`, `offerProductId`, `offerPrice`,
+`isFree`, `validUntil`). A API normaliza os campos (limites, enums, datas) antes de gravar.
+
+**Uso no prompt:** `server/services/ai.ts` chama `buildProcessContext` e passa o bloco de processo
+na parte **dinâmica** do prompt (fora do cache); `openai.ts` inclui o bloco após o catálogo. O
+`applyProcessGuard` cobre omissão de alternativas. O stock guardrail continua validando fatos de
+estoque/cor.
+
+**Índice:** PK `id`; `(storeId, enabled, priority)` para selecionar as regras ativas da loja em ordem.
+
+---
+
 ### 5.12 Visão consolidada dos índices
 
-O banco tem **41 índices gerenciados pelo Prisma**: **15 chaves primárias** + **26 índices de busca/unicidade** (Fase 10, mais os da Onda 1, da memória do lead, do aprendizado da IA e o unique `users.googleId`). Ordem das colunas importa: um índice `(a, b)` atende consultas por `a` ou por `a + b`, mas **não** só por `b`.
+O banco tem **43 índices gerenciados pelo Prisma**: **16 chaves primárias** + **27 índices de busca/unicidade** (Fase 10, mais os da Onda 1, da memória do lead, do aprendizado da IA, das regras de atendimento e o unique `users.googleId`). Ordem das colunas importa: um índice `(a, b)` atende consultas por `a` ou por `a + b`, mas **não** só por `b`.
 
 | Índice | Tabela | Colunas | Por que existe |
 |---|---|---|---|
@@ -608,6 +641,7 @@ O banco tem **41 índices gerenciados pelo Prisma**: **15 chaves primárias** + 
 | `ai_learnings_storeId_dedupeKey_key` | `ai_learnings` | `storeId, dedupeKey` (unique) | Dedupe do playbook (upsert do feedback) |
 | `ai_learnings_storeId_status_kind_idx` | `ai_learnings` | `storeId, status, kind` | Seleção do prompt por tipo ativo |
 | `ai_learnings_storeId_createdAt_idx` | `ai_learnings` | `storeId, createdAt` | Lista da tela "Aprendizados da IA" |
+| `ai_process_rules_storeId_enabled_priority_idx` | `ai_process_rules` | `storeId, enabled, priority` | Regras ativas da loja em ordem de prioridade |
 | `knowledge_imports_storeId_createdAt_idx` | `knowledge_imports` | `storeId, createdAt` | Listar lotes de importação |
 | `quick_replies_storeId_shortcut_key` | `quick_replies` | `storeId, shortcut` (unique) | Atalho único por loja |
 | `dev_logs_storeId_createdAt_idx` | `dev_logs` | `storeId, createdAt` | Lista e resumo de 30 dias |

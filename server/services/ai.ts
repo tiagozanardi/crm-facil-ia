@@ -14,6 +14,11 @@ import {
 } from './openai.js';
 import { estimateAiCostUsd } from './aiPricing.js';
 import { buildStockIndex, enforceStockGuard, type StockGuardResult } from './stockGuardrail.js';
+import {
+  applyProcessGuard,
+  buildProcessContext,
+  type ProcessContext,
+} from './processRules.js';
 import { pauseAIForLead } from './leadState.js';
 import {
   DEFAULT_HISTORY_TOKEN_BUDGET,
@@ -184,6 +189,14 @@ export async function generateAIReply({
     })),
   );
 
+  // Regras de processo (Opção B): avaliadas agora, antes da IA, com o catálogo real.
+  // A IA recebe fatos prontos; o guard determinístico cobre omissão de alternativas.
+  const processContext: ProcessContext = await buildProcessContext({
+    storeId,
+    userMessage,
+    products,
+  });
+
   const configContext = {
     tone: aiConfig?.tone?.toLowerCase() || 'consultivo',
     emojiIntensity: aiConfig?.emojiIntensity?.toLowerCase() || 'moderate',
@@ -217,6 +230,7 @@ export async function generateAIReply({
     })),
     knowledgeItems.map((k) => `P: ${k.question} | R: ${k.answer}`),
     buildPlaybookBlock(playbook),
+    processContext.promptBlock,
   );
 
   const memoryEnabled = aiConfig?.memoryEnabled !== false;
@@ -279,6 +293,12 @@ export async function generateAIReply({
     // Guardrail determinístico: mesmo que o modelo escorregue, o cliente nunca
     // recebe "não consigo enviar fotos" nem é mandado para um site inexistente.
     let responseText = sanitizePhotoDenial(rawResponseText);
+    let processGuardAppended = false;
+    if (processContext.stockPlans.length > 0) {
+      const guarded = applyProcessGuard(responseText, processContext);
+      responseText = guarded.text;
+      processGuardAppended = guarded.appended;
+    }
     let usage = extractUsageMetrics(completion.usage);
     let stockGuardResult: StockGuardResult | null = null;
     let stockGuardPaused = false;
@@ -370,6 +390,12 @@ export async function generateAIReply({
             reasoningTokens,
             promptCache: promptCacheEnabled ? 'explicit' : 'off',
             costUsd,
+            processRules: {
+              active: processContext.activeRules.map((rule) => rule.type),
+              stockPlans: processContext.stockPlans.length,
+              guardAppended: processGuardAppended,
+              campaign: Boolean(processContext.campaign),
+            } as unknown as Prisma.InputJsonValue,
             stockGuard: stockGuardMetadata as unknown as Prisma.InputJsonValue,
           },
         },

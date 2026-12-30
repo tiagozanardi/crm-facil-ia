@@ -49,6 +49,7 @@ model Store {
   aiConfig               AIConfig?
   aiKnowledge            AIKnowledge[]
   aiLearnings            AILearning[]
+  aiProcessRules         AIProcessRule[]
   knowledgeImports       KnowledgeImport[]
   leadMemories           LeadMemory[]
   quickReplies           QuickReply[]
@@ -329,6 +330,35 @@ model AIConfig {
   store            Store          @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
   @@map("ai_configs")
+}
+
+// ----------------------------------------------------
+// 6.1 REGRAS DE PROCESSO DE ATENDIMENTO (configuráveis pelo lojista)
+// Diferente de AILearning (comunicação): aqui ficam gatilhos/ações de negócio
+// avaliados de forma determinística pelo backend antes da IA responder.
+// ----------------------------------------------------
+enum ProcessRuleType {
+  STOCK_ALTERNATIVES
+  DISCOUNT_POLICY
+  CAMPAIGN
+}
+
+model AIProcessRule {
+  id          String          @id @default(cuid())
+  storeId     String
+  type        ProcessRuleType
+  name        String
+  description String?
+  enabled     Boolean         @default(true)
+  priority    Int             @default(100)
+  config      Json
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  store       Store           @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@index([storeId, enabled, priority])
+  @@map("ai_process_rules")
 }
 
 // ----------------------------------------------------

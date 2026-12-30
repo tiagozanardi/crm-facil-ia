@@ -298,6 +298,11 @@ export function buildSystemPromptParts(
    * `null` = a loja ainda não tem aprendizados ativos.
    */
   playbookBlock: string | null = null,
+  /**
+   * Regras de processo avaliadas para esta mensagem (alternativas, desconto, campanha).
+   * É volátil (depende do pedido), então fica fora do prefixo cacheado.
+   */
+  processBlock: string | null = null,
 ): SystemPromptParts {
   // 1. Tom de voz
   const toneInstructions: Record<string, string> = {
@@ -422,7 +427,7 @@ ${playbookBlock ? `\n${playbookBlock}\n` : ''}
   // Parte volátil: catálogo/estoque (muda a cada venda), respostas rápidas, base e loja.
   const dynamic = `## CATÁLOGO DE PRODUTOS DISPONÍVEIS (use APENAS estes)
 ${catalogText}
-
+${processBlock ? `\n${processBlock}\n` : ''}
 ## RESPOSTAS RÁPIDAS CADASTRADAS (use quando relevante)
 ${quickRepliesText}
 
@@ -445,6 +450,15 @@ export function buildSystemPrompt(
   quickReplies: QuickReplyContext[],
   knowledgeChunks: string[] = [],
   playbookBlock: string | null = null,
+  processBlock: string | null = null,
 ): string {
-  return buildSystemPromptParts(store, aiConfig, products, quickReplies, knowledgeChunks, playbookBlock).full;
+  return buildSystemPromptParts(
+    store,
+    aiConfig,
+    products,
+    quickReplies,
+    knowledgeChunks,
+    playbookBlock,
+    processBlock,
+  ).full;
 }

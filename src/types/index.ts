@@ -130,6 +130,105 @@ export interface LearningFeedbackResult {
 }
 
 // ----------------------------------------------------------------
+// Regras de processo de atendimento (Opção B — aba "Regras de atendimento")
+// ----------------------------------------------------------------
+export type ProcessRuleType = 'STOCK_ALTERNATIVES' | 'DISCOUNT_POLICY' | 'CAMPAIGN';
+export type ProcessRuleCategory =
+  | 'BORDO'
+  | 'MEDIA_GRANDE'
+  | 'FRASQUEIRA'
+  | 'MOCHILA'
+  | 'ACESSORIOS'
+  | 'ANY';
+export type StockAlternativePriority =
+  | 'same_model_other_color'
+  | 'same_color_other_model'
+  | 'similar_price';
+
+export interface StockAlternativesConfig {
+  maxAlternatives: number;
+  priority: StockAlternativePriority[];
+  maxPriceDeltaPercent: number;
+  showQuantity: boolean;
+  askPreference: boolean;
+}
+
+export interface DiscountPolicyConfig {
+  maxExtraDiscountPercent: number;
+  paymentMethods: string[];
+  routeToConsultant: boolean;
+}
+
+export interface CampaignConfig {
+  minQuantity: number;
+  triggerCategory: ProcessRuleCategory;
+  offerProductId: string;
+  offerPrice: number;
+  isFree: boolean;
+  validUntil: string | null;
+}
+
+export interface ProcessRule {
+  id: string;
+  type: ProcessRuleType;
+  name: string;
+  description: string;
+  enabled: boolean;
+  priority: number;
+  config: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProcessRuleTemplate {
+  type: ProcessRuleType;
+  label: string;
+  description: string;
+  defaultName: string;
+  defaultConfig: Record<string, unknown>;
+}
+
+export interface ProcessSimulationRequest {
+  groupName: string;
+  quantity: number;
+  colorFamily: string | null;
+  colorLabel: string | null;
+  category: string;
+}
+
+export interface ProcessSimulationAlternative {
+  groupName: string;
+  colorLabel: string;
+  stock: number;
+  suggestedQuantity: number;
+  kind: string;
+}
+
+export interface ProcessSimulationStockPlan {
+  request: ProcessSimulationRequest;
+  availableStock: number;
+  reason: 'unavailable_color' | 'insufficient_quantity';
+  alternatives: ProcessSimulationAlternative[];
+}
+
+export interface ProcessSimulation {
+  message: string;
+  activeRules: Array<{ id: string; type: ProcessRuleType; name: string; priority: number }>;
+  requests: ProcessSimulationRequest[];
+  categoryRequests: Array<{ category: string; quantity: number }>;
+  stockPlans: ProcessSimulationStockPlan[];
+  campaign: {
+    offerProductName: string;
+    priceLabel: string;
+    minQuantity: number;
+    triggerCategory: string;
+    validUntil: string | null;
+  } | null;
+  discount: { config: DiscountPolicyConfig } | null;
+  promptBlock: string | null;
+}
+
+// ----------------------------------------------------------------
 // Importação de conversas (Fase 16 / fatia C)
 // ----------------------------------------------------------------
 export type LearningConflictSeverity = 'high' | 'medium' | 'low';

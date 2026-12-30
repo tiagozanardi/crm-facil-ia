@@ -14,6 +14,10 @@ import {
   LearningKind,
   LearningSource,
   LearningStatus,
+  ProcessRule,
+  ProcessRuleTemplate,
+  ProcessRuleType,
+  ProcessSimulation,
   ImportFileInput,
   ImportParseResult,
   LearningImportApplyResult,
@@ -783,6 +787,97 @@ export const apiService = {
     } catch {
       return false;
     }
+  },
+
+  /** Lista as regras de processo configuráveis (Opção B). */
+  async getProcessRules(): Promise<ProcessRule[] | null> {
+    try {
+      const res = await apiFetch(`${API_BASE}/process-rules`);
+      if (!res.ok) return null;
+      const body = await res.json();
+      return Array.isArray(body?.rules) ? body.rules : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async getProcessRuleTemplates(): Promise<ProcessRuleTemplate[]> {
+    try {
+      const res = await apiFetch(`${API_BASE}/process-rules/templates`);
+      if (!res.ok) return [];
+      const body = await res.json();
+      return Array.isArray(body?.templates) ? body.templates : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async createProcessRule(input: {
+    type: ProcessRuleType;
+    name: string;
+    description?: string;
+    enabled?: boolean;
+    priority?: number;
+    config: Record<string, unknown>;
+  }): Promise<ProcessRule> {
+    const res = await apiFetch(`${API_BASE}/process-rules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    const body = await res.json();
+    return body.rule as ProcessRule;
+  },
+
+  async updateProcessRule(
+    id: string,
+    changes: {
+      name?: string;
+      description?: string;
+      enabled?: boolean;
+      priority?: number;
+      config?: Record<string, unknown>;
+    },
+  ): Promise<ProcessRule> {
+    const res = await apiFetch(`${API_BASE}/process-rules/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes),
+    });
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    const body = await res.json();
+    return body.rule as ProcessRule;
+  },
+
+  async deleteProcessRule(id: string): Promise<boolean> {
+    try {
+      const res = await apiFetch(`${API_BASE}/process-rules/${id}`, { method: 'DELETE' });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+
+  async seedDefaultProcessRules(): Promise<ProcessRule[] | null> {
+    try {
+      const res = await apiFetch(`${API_BASE}/process-rules/defaults`, { method: 'POST' });
+      if (!res.ok) return null;
+      const body = await res.json();
+      return Array.isArray(body?.rules) ? body.rules : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async simulateProcessRule(message: string): Promise<ProcessSimulation> {
+    const res = await apiFetch(`${API_BASE}/process-rules/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+    });
+    if (!res.ok) throw new ApiRequestError(await parseError(res), res.status);
+    return (await res.json()) as ProcessSimulation;
   },
 
   /**
