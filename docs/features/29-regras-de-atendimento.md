@@ -2,7 +2,7 @@
 
 - **Data**: 2026-12-29 (UTC 2026-12-30)
 - **Agente / Plataforma**: DeepSeek Harness
-- **Status**: ✅ Implementado, migrado e validado; ⏳ rodada real de WhatsApp S1 após o deploy ainda pendente.
+- **Status**: ✅ Implementado, migrado e validado; inclui **S1 real no WhatsApp em 2026-12-30 UTC**.
 
 ---
 
@@ -128,10 +128,18 @@ feedback/aprendizado. A primeira versão trata de:
 - API CRUD (create/patch/delete) e simulate testados com sessão ADMIN; UI headless confirmou
   hub, aba, lista, simulação e screenshot (`tmp/process-rules-ui.png`).
 - `tsc --noEmit` server/client e `npm run build` verdes.
+- **S1 real no WhatsApp (2026-12-30 UTC)**: `#limpar` arquivou o lead anterior; lead novo
+  `cmy9ee9tz000nl4087at26mgy`; IA respondeu em 5 balões: “Para 3 Bogotá pretas, temos apenas 1
+  disponível” / “Posso oferecer 2 Bogotá café (2 em estoque) ou 3 GrandBag pretas (14 em estoque)”
+  / “A Holanda azul não existe” / “Temos 2 Holanda prata ou 2 pretas” / “Qual alternativa prefere?”.
+  `stockGuard: pass`, `processRules` ativas, `fallbackUsed: false`, 0 fotos, lead ACTIVE. Relatório:
+  `tmp/testes-comunicacao/2026-12-30T00-29-29-577Z/scenario-S1.md`.
+- Em produção, após deploy, a IA via Playground também passou nas alternativas; durante a
+  verificação foi corrigido um falso positivo do guardrail (“Das 3 … temos 1”) e adicionado
+  fallback determinístico para bloqueios de estoque.
 
 ## 7. Próximos passos
 
-- Rodar S1 real pelo WhatsApp após o deploy e comparar com o resultado antigo (sem alternativas).
 - Normalizar estoque por cor (`ProductVariant`) e ampliar o parser para contexto (“essa”, “a cor
   que vimos antes”).
 - Generalizar o motor para regras com escopo por categoria/produto e múltiplas regras do mesmo
